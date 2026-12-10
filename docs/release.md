@@ -2,16 +2,16 @@
 
 ## ✅ Checklist de déblocage (actions humaines requises avant toute release publique)
 Ces actions ne peuvent **pas** être faites depuis la session de développement (pas de tag, pas de release, pas de secrets Actions,
-pas de machine Windows/macOS). Rien de ce qui suit n'a été fait par l'assistant. État au moment de la rédaction : **aucune n'est réalisée**.
+pas de machine Windows/macOS). Ces actions sont faites par le propriétaire ; l'assistant n'a rien publié (ni tag, ni release). **État au 2026-12-10** (colonne « Fait ? », déclaré par le propriétaire sauf mention) :
 
 | # | Action | Temps | Comment / doc | Fait ? |
 |---|---|---|---|---|
-| 1 | **Merger #13, puis changer la base de #14 sur `main`** (puis rebaser si besoin) | 10 min | Revue des PR sur GitHub ; la #14 est empilée sur la branche de la #13 (§ Séquence des PR ci-dessous) | ☐ |
-| 2 | **Rendre le dépôt public** (ou héberger ailleurs le dictionnaire et le feed de mise à jour) | 5 min + décision | Sans cela, les assets de release ne sont **pas téléchargeables** par les utilisateurs (dictionnaire, installateurs, `latest.json`). Settings → General → Danger Zone → *Change visibility*. Vérifier avant : licences des dépendances, aucun secret dans l'historique | ☐ |
-| 3 | **Ajouter les secrets de signature** dans GitHub (Settings → Secrets and variables → Actions) | 30 min | `IMMERSION_LICENSE_PUBLIC_KEY`, `IMMERSION_UPDATER_PUBLIC_KEY`, `TAURI_SIGNING_PRIVATE_KEY` (+ `_PASSWORD`) ; macOS : `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` ; Windows : certificat de signature de code (`bundle.windows.certificateThumbprint` — le workflow ne le gère pas encore, voir § Signature de code). Génération des clés : § Clés. **Jamais** les clés `DEV_*` | ☐ |
-| 4 | **Lancer le workflow `immersion-dictionary.yml`** (Actions → *Immersion — publish the dictionary asset* → Run workflow) | 10 min | § Release du dictionnaire. À faire **après** l'action 2 pour que le bouton « Télécharger » fonctionne chez les utilisateurs | ☐ |
-| 5 | **Allumer le runner Windows self-hosted et lancer le job manuel `windows-build`**, puis exécuter le smoke test sur le **binaire installé** | 1 h 30 | Actions → *Immersion — tests & E2E* → Run workflow (job `windows-build`) ; procédure : `docs/smoke-windows/README.md` ; résultats à écrire dans `docs/smoke-windows/resultats.md`. **Sans ce test, la release publique reste BLOQUÉE** | ☐ |
-| 6 | **Pousser le tag** `immersion-v0.4.0-rc1` (puis `immersion-v0.4.0`) | 5 min + ≈ 30 min de CI | `git tag immersion-v0.4.0-rc1 && git push origin immersion-v0.4.0-rc1` (préfixe `immersion-` : les tags `v*` déclenchent l'ancien workflow egui). Vérifier ensuite § Vérifier un artefact. Le cycle N→N+1 de l'updater se teste avec rc1 puis rc2 (§ Auto-update) | ☐ |
+| 1 | **Merger #13, puis changer la base de #14 sur `main`** (puis rebaser si besoin) | 10 min | Revue des PR sur GitHub ; la #14 est empilée sur la branche de la #13 (§ Séquence des PR ci-dessous) | ✅ moot : le dépôt a été recréé avec un **historique neuf** (ancien dépôt gardé en archive privée) ; plus de PR empilées |
+| 2 | **Rendre le dépôt public** (ou héberger ailleurs le dictionnaire et le feed de mise à jour) | 5 min + décision | Sans cela, les assets de release ne sont **pas téléchargeables** par les utilisateurs (dictionnaire, installateurs, `latest.json`). Settings → General → Danger Zone → *Change visibility*. Vérifier avant : licences des dépendances, aucun secret dans l'historique | ✅ le nouveau dépôt est **public** |
+| 3 | **Ajouter les secrets de signature** dans GitHub (Settings → Secrets and variables → Actions) | 30 min | `IMMERSION_LICENSE_PUBLIC_KEY`, `IMMERSION_UPDATER_PUBLIC_KEY`, `TAURI_SIGNING_PRIVATE_KEY` (+ `_PASSWORD`) ; macOS : `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` ; Windows : certificat de signature de code (`bundle.windows.certificateThumbprint` — le workflow ne le gère pas encore, voir § Signature de code). Génération des clés : § Clés. **Jamais** les clés `DEV_*` | ✅ les 4 secrets de signature sont ajoutés (non vérifiables par l'assistant ; le dry-run de release les a pris en compte : « Using the repository secrets ») |
+| 4 | **Lancer le workflow `immersion-dictionary.yml`** (Actions → *Immersion — publish the dictionary asset* → Run workflow) | 10 min | § Release du dictionnaire. À faire **après** l'action 2 pour que le bouton « Télécharger » fonctionne chez les utilisateurs | ☐ **pas fait** (le workflow publie une release publique : à lancer par le propriétaire) |
+| 5 | **Allumer le runner Windows self-hosted et lancer le job manuel `windows-build`**, puis exécuter le smoke test sur le **binaire installé** | 1 h 30 | Actions → *Immersion — tests & E2E* → Run workflow (job `windows-build`) ; procédure : `docs/smoke-windows/README.md` ; résultats à écrire dans `docs/smoke-windows/resultats.md`. **Sans ce test, la release publique reste BLOQUÉE** | 🟡 runner lié au nouveau dépôt ; job `windows-build` **vert** ; smoke test sur binaire installé **partiel** (voir `docs/smoke-windows/results.md`) |
+| 6 | **Pousser le tag** `immersion-v0.4.0-rc1` (puis `immersion-v0.4.0`) | 5 min + ≈ 30 min de CI | `git tag immersion-v0.4.0-rc1 && git push origin immersion-v0.4.0-rc1` (préfixe `immersion-` : les tags `v*` déclenchent l'ancien workflow egui). Vérifier ensuite § Vérifier un artefact. Le cycle N→N+1 de l'updater se teste avec rc1 puis rc2 (§ Auto-update) | ☐ **pas fait** |
 
 Bonus (non bloquant) : marquer le check **« Immersion — required »** comme obligatoire sur `main` (`docs/ci.md`, 5 min).
 
@@ -59,11 +59,11 @@ l'application affiche alors un bandeau rouge « BUILD DE DÉVELOPPEMENT ». Comm
 ## Release du dictionnaire
 Le dictionnaire (JMdict, CC BY-SA 4.0) est un asset **hébergé par le projet**, téléchargé uniquement sur clic de l'utilisateur.
 1. Actions → *Immersion — publish the dictionary asset* → *Run workflow* (champ `version` facultatif : par défaut la date du dictionnaire).
-   Le workflow télécharge la release officielle `jmdict-simplified` (anglais), exécute `immersion/scripts/build_dictionary_release.py`
+   Le workflow télécharge la release officielle `jmdict-simplified` (anglais), exécute `scripts/build_dictionary_release.py`
    (réduction aux champs utiles + gzip, ≈ 9 Mo), crée la release GitHub `dictionary` avec `jmdict.json.gz`, `manifest.json` (SHA-256, taille,
    licence) et `ATTRIBUTION.txt`, puis re-télécharge l'asset pour vérifier le SHA-256 (échoue si le dépôt est privé).
 2. L'URL du manifeste est `DEFAULT_MANIFEST_URL` (`core/src/dict_install.rs`) ; variable de dev `IMMERSION_DICT_MANIFEST_URL`.
-3. À la main (si besoin) : `python3 immersion/scripts/build_dictionary_release.py <jmdict-eng-X.json> <version> <url_de_base> <dossier>`, puis téléverser les 3 fichiers.
+3. À la main (si besoin) : `python3 scripts/build_dictionary_release.py <jmdict-eng-X.json> <version> <url_de_base> <dossier>`, puis téléverser les 3 fichiers.
 4. L'attribution (« JMdict © EDRDG, CC BY-SA 4.0 ») est affichée dans Réglages → Dictionnaire et dans les CGU ; ne jamais la retirer.
 5. Vérifier depuis une installation propre : Réglages → *Télécharger* → installation en quelques secondes, recherche hors-ligne. Si l'asset est absent ou le dépôt privé, l'application affiche un message clair (jamais une erreur 404 brute).
 
