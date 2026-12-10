@@ -104,8 +104,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p dryrun && cd target/release/bundle
-          find . -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.dmg' -o -name '*.sig' \) -exec cp {} ../../../../dryrun/ \;
-          cd ../../../../dryrun && (sha256sum * 2>/dev/null || shasum -a 256 *) | tee SHA256SUMS.txt
+          find . -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.dmg' -o -name '*.sig' \) -exec cp {} ../../../dryrun/ \;
+          cd ../../../dryrun && (sha256sum * 2>/dev/null || shasum -a 256 *) | tee SHA256SUMS.txt
       - name: Install the CI-built .deb and check it starts (Linux)
         if: github.event_name != 'push' && startsWith(matrix.os, 'ubuntu')
         shell: bash
