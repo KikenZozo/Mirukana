@@ -9,7 +9,7 @@ name: Immersion — release installers
 on:
   push:
     tags: ["immersion-v*"]
-  # Dry run: a PR touching this file builds every installer (no release, no tag) and uploads them as workflow artifacts.
+  # Dry run: a PR touching this file, or a manual run (workflow_dispatch, on any branch), builds every installer (no release, no tag) and uploads them as workflow artifacts.
   pull_request:
     paths: [".github/workflows/immersion-release.yml"]
   workflow_dispatch:
@@ -100,14 +100,14 @@ jobs:
           includeUpdaterJson: true
           args: ${{ matrix.args }} --features custom-protocol
       - name: Dry run — keep the installers and their SHA-256 as workflow artifacts
-        if: github.event_name == 'pull_request'
+        if: github.event_name != 'push'
         shell: bash
         run: |
           mkdir -p dryrun && cd target/release/bundle
-          find . -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.dmg' -o -name '*.sig' \) -exec cp {} ../../../../dryrun/ \;
-          cd ../../../../dryrun && (sha256sum * 2>/dev/null || shasum -a 256 *) | tee SHA256SUMS.txt
+          find . -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.dmg' -o -name '*.sig' \) -exec cp {} ../../../dryrun/ \;
+          cd ../../../dryrun && (sha256sum * 2>/dev/null || shasum -a 256 *) | tee SHA256SUMS.txt
       - name: Install the CI-built .deb and check it starts (Linux)
-        if: github.event_name == 'pull_request' && startsWith(matrix.os, 'ubuntu')
+        if: github.event_name != 'push' && startsWith(matrix.os, 'ubuntu')
         shell: bash
         run: |
           sudo apt-get install -y xvfb ./dryrun/*.deb
@@ -116,7 +116,7 @@ jobs:
           # 124 = still running when the timeout fired = it started and did not crash
           [ "$rc" -eq 124 ] && echo "OK: installed .deb starts and keeps running" || { echo "FAIL: exit code $rc"; exit 1; }
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'pull_request'
+        if: github.event_name != 'push'
         with:
           name: installers-${{ matrix.os }}
           path: dryrun/*

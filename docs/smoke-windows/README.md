@@ -1,4 +1,6 @@
-# Smoke test Windows — **NON EXÉCUTÉ**
+# Smoke test Windows — **PARTIELLEMENT EXÉCUTÉ** (voir `results.md`)
+
+> Un premier passage partiel a été déclaré par le propriétaire (installation, démarrage, lecture, addon) ; détail et étapes restantes dans `results.md`. Le texte ci-dessous est l'état initial.
 
 **Statut : aucun résultat.** Aucune machine Windows (ni VM) n'était accessible depuis la session de développement
 (`list_computer_folders` ne retourne aucun ordinateur ; l'environnement est un conteneur Linux). Ce dossier ne contient
