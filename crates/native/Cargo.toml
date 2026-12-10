@@ -1,0 +1,30 @@
+[package]
+name = "immersion-native"
+description = "Native application services: boot, file system, licence store, dictionary files — everything that needs an OS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+immersion-core = { workspace = true }
+immersion-commands = { workspace = true }
+async-trait = "0.1"
+immersion-platform = { workspace = true, features = ["native"] }
+addon-protocol = { workspace = true, features = ["client"] }
+licensing = { workspace = true, features = ["native"] }
+serde_json.workspace = true
+walkdir.workspace = true
+rand.workspace = true
+rusqlite.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+tempfile.workspace = true
+rusqlite.workspace = true
+wiremock.workspace = true
+addon-sdk.workspace = true
+axum.workspace = true
+encoding_rs = "0.8"
+sha2.workspace = true
+serde_json.workspace = true
+async-trait = "0.1"

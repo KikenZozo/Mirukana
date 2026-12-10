@@ -1,0 +1,137 @@
+name: Immersion — release installers
+
+# Triggered by a tag such as  immersion-v0.3.0 . Builds installers on the three OSes, signs the updater
+# artifacts (Ed25519, tauri-plugin-updater), attaches everything to a GitHub Release and publishes SHA-256 sums.
+# Secrets (Settings → Secrets): IMMERSION_LICENSE_PUBLIC_KEY, IMMERSION_UPDATER_PUBLIC_KEY, TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD;
+# optional code signing: APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_PASSWORD,
+# APPLE_TEAM_ID (macOS signing + notarisation). Without them the macOS/Windows installers are UNSIGNED (see docs/release.md).
+# Status: only the PR dry run has been executed so far (see docs/release.md); no tag has been pushed.
+on:
+  push:
+    tags: ["immersion-v*"]
+  # Dry run: a PR touching this file builds every installer (no release, no tag) and uploads them as workflow artifacts.
+  pull_request:
+    paths: [".github/workflows/immersion-release.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            args: "--bundles deb,rpm,appimage"
+          - os: windows-latest
+            args: "--bundles msi,nsis"
+          - os: macos-latest
+            args: "--bundles dmg,app"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux packages
+        if: startsWith(matrix.os, 'ubuntu')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev patchelf rpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - name: Resolve the signing / public keys (never dev keys)
+        shell: bash
+        env:
+          S_LIC: ${{ secrets.IMMERSION_LICENSE_PUBLIC_KEY }}
+          S_UPD: ${{ secrets.IMMERSION_UPDATER_PUBLIC_KEY }}
+          S_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          S_PWD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$S_LIC" ] && [ -n "$S_UPD" ] && [ -n "$S_KEY" ]; then
+            echo "Using the repository secrets (production keys)."
+            { echo "IMMERSION_LICENSE_PUBLIC_KEY=$S_LIC"; echo "IMMERSION_UPDATER_PUBLIC_KEY=$S_UPD"; echo "TAURI_SIGNING_PRIVATE_KEY=$S_KEY"; echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$S_PWD"; } >> "$GITHUB_ENV"
+          elif [[ "${GITHUB_REF_NAME}" == *-rc* || "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            echo "::warning::No signing secrets: this RC is built with THROW-AWAY keys generated now (private halves discarded). Licences cannot be issued for it and its updates cannot chain to another build. NOT a production build."
+            cd immersion
+            cargo run -q -p licensing --bin licensectl -- keygen "$RUNNER_TEMP/lic"
+            npx --yes @tauri-apps/cli@2 signer generate --ci -p "" -w "$RUNNER_TEMP/upd.key" >/dev/null
+            {
+              echo "IMMERSION_LICENSE_PUBLIC_KEY=$(cat "$RUNNER_TEMP/lic/public.key")"
+              echo "IMMERSION_UPDATER_PUBLIC_KEY=$(cat "$RUNNER_TEMP/upd.key.pub")"
+              echo "TAURI_SIGNING_PRIVATE_KEY<<EOF_KEY"; cat "$RUNNER_TEMP/upd.key"; echo; echo "EOF_KEY"
+              echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD="
+            } >> "$GITHUB_ENV"
+          else
+            echo "::error::Release builds need the secrets IMMERSION_LICENSE_PUBLIC_KEY, IMMERSION_UPDATER_PUBLIC_KEY, TAURI_SIGNING_PRIVATE_KEY (docs/release.md). Only -rc tags may fall back to throw-away keys."
+            exit 1
+          fi
+      - name: macOS signing + notarisation (only when the secrets exist; otherwise the DMG is unsigned)
+        if: startsWith(matrix.os, 'macos')
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$APPLE_CERTIFICATE" ]; then
+            for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do echo "$v=${!v}" >> "$GITHUB_ENV"; done
+          else
+            echo "::warning::No Apple signing secrets: the DMG is UNSIGNED and not notarised (not distributable)."
+          fi
+      - name: Inject the updater public key into the build config (never committed)
+        shell: bash
+        run: |
+          f=crates/app-tauri/tauri.conf.json
+          jq '.plugins.updater.pubkey = env.IMMERSION_UPDATER_PUBLIC_KEY' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: crates/app-tauri
+          tagName: ${{ github.event_name == 'push' && github.ref_name || '' }}
+          releaseName: "Immersion ${{ github.ref_name }}"
+          releaseDraft: true
+          prerelease: ${{ contains(github.ref_name, '-rc') }}
+          includeUpdaterJson: true
+          args: ${{ matrix.args }} --features custom-protocol
+      - name: Dry run — keep the installers and their SHA-256 as workflow artifacts
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          mkdir -p dryrun && cd target/release/bundle
+          find . -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.dmg' -o -name '*.sig' \) -exec cp {} ../../../../dryrun/ \;
+          cd ../../../../dryrun && (sha256sum * 2>/dev/null || shasum -a 256 *) | tee SHA256SUMS.txt
+      - name: Install the CI-built .deb and check it starts (Linux)
+        if: github.event_name == 'pull_request' && startsWith(matrix.os, 'ubuntu')
+        shell: bash
+        run: |
+          sudo apt-get install -y xvfb ./dryrun/*.deb
+          dpkg -L immersion | grep -E 'bin/|\.desktop'
+          set +e; timeout 12 xvfb-run -a /usr/bin/app-tauri; rc=$?
+          # 124 = still running when the timeout fired = it started and did not crash
+          [ "$rc" -eq 124 ] && echo "OK: installed .deb starts and keeps running" || { echo "FAIL: exit code $rc"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: installers-${{ matrix.os }}
+          path: dryrun/*
+
+  checksums:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: SHA-256 of every release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir assets && cd assets
+          gh release download "${{ github.ref_name }}" --repo "${{ github.repository }}" --pattern '*' 
+          rm -f SHA256SUMS.txt
+          sha256sum * | tee SHA256SUMS.txt
+          gh release upload "${{ github.ref_name }}" SHA256SUMS.txt --repo "${{ github.repository }}" --clobber

@@ -1,0 +1,24 @@
+# Build artifacts
+target/
+web/dist/
+crates/web/pkg/
+frontend/node_modules/
+
+# Generated data / exports (never commit user data)
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+immersion-anki*.csv
+settings.json
+
+# Signing material: private keys and certificates are NEVER committed
+*.pfx
+*.p12
+*.key
+*.cer
+*.crt
+.dev-keys/
+
+# The labelled, INSECURE development keys (see crates/app-tauri/dev-keys/README.md)
+!crates/app-tauri/dev-keys/
+!crates/app-tauri/dev-keys/DEV_*

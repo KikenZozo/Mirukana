@@ -1,0 +1,26 @@
+:root { color-scheme: dark; --bg:#0f141b; --panel:#182030; --line:#2a3550; --fg:#e6ebf5; --dim:#8a97b3; --acc:#7aa2ff; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; }
+nav { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
+.brand { margin-right:16px; }
+button, input { font:inherit; color:inherit; background:#222c42; border:1px solid var(--line); border-radius:6px; padding:6px 12px; }
+button { cursor:pointer; } button:hover:not(:disabled) { border-color:var(--acc); } button:disabled { opacity:.5; cursor:not-allowed; }
+nav button.active { background:var(--acc); color:#0b1020; border-color:var(--acc); }
+main { padding:20px; max-width:1200px; margin:0 auto; }
+h1 { margin:0 0 12px; font-size:22px; } h2 { font-size:17px; }
+.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:14px; }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden; cursor:pointer; text-align:left; padding:0; }
+.card img { width:100%; aspect-ratio:2/3; object-fit:cover; display:block; background:#222c42; }
+.card .t { padding:8px; font-size:13px; } .m, .dim { color:var(--dim); font-size:12px; }
+.panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin-bottom:10px; }
+.empty { text-align:center; padding:50px 20px; color:var(--dim); }
+.pill { font-size:11px; padding:1px 7px; border-radius:10px; background:#2a3550; margin-left:6px; }
+.good { color:#8fe0a0; } .err { color:#ff8a8a; }
+.notice { border-left:4px solid var(--acc); padding:10px 14px; background:#1b2540; font-size:16px; margin:14px 0; }
+#banner { background:#4a1d1d; padding:6px 16px; text-align:center; }
+#error { background:#3a1d1d; border-left:4px solid #ff8a8a; padding:10px 16px; margin:10px 16px; border-radius:4px; }
+.source.disabled { opacity:.5; filter:grayscale(1); cursor:not-allowed; } .source .reason { font-style:italic; margin-top:4px; }
+video { width:100%; max-height:70vh; background:#000; border-radius:8px; }
+.lock { border:1px dashed var(--line); border-radius:8px; padding:12px; color:var(--dim); }
+ul.plain { list-style:none; padding:0; margin:0; } ul.plain li { padding:4px 0; }

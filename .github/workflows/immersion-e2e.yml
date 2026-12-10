@@ -1,0 +1,241 @@
+name: Immersion — tests & E2E
+
+# Required check for changes under immersion/ : unit/integration tests, clippy, frontend test and the
+# end-to-end scenario (real Tauri binary driven through tauri-driver) on Linux.
+# The Windows job is manual (workflow_dispatch) until it has been run once on a real runner:
+# see docs/ci.md ("Windows E2E: status").
+on:
+  # No `paths:` filter here on purpose: the workflow must run on EVERY pull request so that the single required check
+  # ("Immersion — required") always reports. The `changes` job decides whether the heavy jobs run; when they are skipped
+  # the gate job still goes green ("skipped-accepted"). See docs/ci.md.
+  pull_request:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      immersion: ${{ steps.diff.outputs.immersion }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then echo "immersion=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "${{ github.event_name }}" = "pull_request" ]; then base="${{ github.event.pull_request.base.sha }}"; else base="${{ github.event.before }}"; fi
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$base" 2>/dev/null; then echo "immersion=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if git diff --name-only "$base" HEAD | grep -q .; then echo "immersion=true" >> "$GITHUB_OUTPUT"; else echo "immersion=false" >> "$GITHUB_OUTPUT"; fi
+
+  linux:
+    needs: changes
+    if: needs.changes.outputs.immersion == 'true'
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System packages (Tauri/WebKitGTK, display, driver, media)
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf xvfb strace ffmpeg webkit2gtk-driver \
+            gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+
+      - name: Install tauri-driver
+        run: cargo install tauri-driver --locked
+
+      - name: Tests (workspace)
+        run: cargo test --workspace --features app-tauri/dev-keys
+
+      - name: Build keys guard (no default key)
+        run: scripts/test_build_keys.sh
+
+      - name: Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets --features app-tauri/dev-keys -- -D warnings
+
+      - name: Frontend rendering test
+        run: node --test frontend/tests/sources.test.mjs
+
+      - name: Build the app and the test tools
+        run: |
+          cargo build -p app-tauri --features custom-protocol,dev-keys
+          cargo build -p licensing --bin licensectl -p addon-sdk --example hello_world
+
+      - name: End-to-end scenario (xvfb)
+        run: scripts/run_e2e_ci.sh
+
+      - name: Upload E2E logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-linux
+          path: |
+            /tmp/immersion-e2e/*.png
+            /tmp/immersion-e2e/*.log
+            /tmp/immersion-e2e/net.strace
+
+  check-wasm:
+    needs: changes
+    if: needs.changes.outputs.immersion == 'true'
+    # Guard rail: `core` must stay portable to the web (nothing is built for the web yet).
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - name: Purity of core (no rusqlite / reqwest / tauri / tokio / std::fs / std::net / std::thread; builds for wasm32)
+        run: scripts/check_wasm_purity.sh
+      - name: Portable crates compile for wasm32 (with and without the web profile)
+        run: |
+          cargo check -p immersion-core --target wasm32-unknown-unknown
+          cargo check -p immersion-commands --target wasm32-unknown-unknown
+          cargo check -p immersion-web --target wasm32-unknown-unknown
+          cargo clippy -p immersion-web -p immersion-platform --features immersion-platform/wasm --target wasm32-unknown-unknown -- -D warnings
+          cargo check -p immersion-platform --target wasm32-unknown-unknown --features wasm-net
+          cargo check -p licensing --no-default-features --target wasm32-unknown-unknown
+          cargo check -p addon-protocol --target wasm32-unknown-unknown
+          cargo check -p immersion-core --target wasm32-unknown-unknown --profile wasm-release
+      - name: Smoke test — a .wasm is produced (no bindings yet)
+        run: |
+          cargo build -p immersion-core --target wasm32-unknown-unknown --release
+          test -f target/wasm32-unknown-unknown/release/immersion_core.wasm && ls -la target/wasm32-unknown-unknown/release/immersion_core.wasm
+
+  wasm-smoke:
+    # The WebAssembly build of the core, with bindings: built by wasm-pack, then exercised headless in Node.js and in a real
+    # browser (headless Chromium via Playwright, with OPFS persistence across a page reload).
+    needs: changes
+    if: needs.changes.outputs.immersion == 'true'
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - name: Build the WASM package (with bindings)
+        run: CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 wasm-pack build crates/web --target web --release --out-dir pkg
+      - name: The .wasm contains the code (> 200 KiB)
+        run: |
+          size=$(stat -c %s crates/web/pkg/immersion_web_bg.wasm)
+          echo "immersion_web_bg.wasm = $size bytes"
+          [ "$size" -gt 204800 ] || { echo "wasm is suspiciously small"; exit 1; }
+      - name: Optimise the .wasm with wasm-opt (binaryen from npm; apt's 108 breaks the externref table) and assemble web/dist
+        run: |
+          before=$(stat -c %s crates/web/pkg/immersion_web_bg.wasm)
+          npm install --no-save --prefix "$RUNNER_TEMP/bn" binaryen@132.0.0
+          WASM_OPT="$RUNNER_TEMP/bn/node_modules/.bin/wasm-opt" node scripts/build_web.mjs --dev --opt
+          after=$(stat -c %s web/dist/pkg/immersion_web_bg.wasm)
+          echo "immersion_web_bg.wasm: $before B before wasm-opt, $after B after" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$after" -lt 1572864 ] || { echo "the optimised .wasm must stay under 1.5 MiB (1572864 B)"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 3
+      - name: Headless smoke test (Node.js)
+        run: node scripts/wasm-smoke-test.mjs
+      - name: Browser test (headless Chromium, OPFS, CORS)
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node scripts/wasm-browser-test.mjs
+
+  web-e2e:
+    # The minimal web UI in real browsers (Playwright): addon, AniList catalogue, sources, <video>, dictionary, Soutenir; no request at
+    # load; the 219,330-entry dictionary file untouched by flashcard writes. Runs the optimised build produced by wasm-smoke.
+    needs: [changes, wasm-smoke]
+    if: needs.changes.outputs.immersion == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox]
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: Install Playwright and ${{ matrix.browser }}
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps ${{ matrix.browser }}
+      - name: Web end-to-end test (${{ matrix.browser }})
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" SHOTS_DIR="$RUNNER_TEMP/shots" node web/tests/web-e2e.mjs ${{ matrix.browser }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-e2e-screenshots-${{ matrix.browser }}
+          path: ${{ runner.temp }}/shots
+          retention-days: 3
+
+  required:
+    # THE check to mark "required" on `main`. Green when the heavy jobs succeeded OR were skipped because the PR does not touch immersion/.
+    name: Immersion — required
+    if: always()
+    needs: [changes, linux, check-wasm, wasm-smoke, web-e2e]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          echo "changes=${{ needs.changes.result }} linux=${{ needs.linux.result }} check-wasm=${{ needs.check-wasm.result }} wasm-smoke=${{ needs.wasm-smoke.result }} web-e2e=${{ needs.web-e2e.result }}"
+          for r in "${{ needs.changes.result }}" "${{ needs.linux.result }}" "${{ needs.check-wasm.result }}" "${{ needs.wasm-smoke.result }}" "${{ needs.web-e2e.result }}"; do
+            case "$r" in success|skipped) ;; *) echo "A required job failed or was cancelled"; exit 1;; esac
+          done
+          echo "OK (skipped jobs are accepted: nothing under immersion/ changed)"
+
+  windows-build:
+    # Manual until verified on a real Windows runner (never run so far).
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, windows]
+    defaults:
+      run:
+        shell: powershell
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests
+        run: cargo test --workspace --features app-tauri/dev-keys
+      - name: Build (no installer)
+        run: cargo build -p app-tauri --features custom-protocol,dev-keys

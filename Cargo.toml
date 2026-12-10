@@ -1,0 +1,60 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/app-tauri",
+    "crates/platform",
+    "crates/native",
+    "crates/commands",
+    "crates/web",
+    "crates/addon-protocol",
+    "crates/addon-sdk",
+    "crates/core",
+    "crates/licensing",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.80"
+
+[workspace.dependencies]
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync"] }
+futures = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+semver = "1"
+tracing = "0.1"
+url = "2"
+urlencoding = "2"
+axum = "0.8"
+tower-http = { version = "0.6", features = ["fs", "cors"] }
+rusqlite = { version = "0.35", features = ["bundled"] }
+regex = "1"
+walkdir = "2"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand = "0.8"
+base64 = "0.22"
+sha2 = "0.10"
+chacha20poly1305 = "0.10"
+# dev
+wiremock = "0.6"
+tempfile = "3"
+
+immersion-platform = { path = "crates/platform" }
+immersion-commands = { path = "crates/commands" }
+immersion-native = { path = "crates/native" }
+addon-protocol = { path = "crates/addon-protocol", default-features = false }
+addon-sdk = { path = "crates/addon-sdk" }
+immersion-core = { path = "crates/core" }
+licensing = { path = "crates/licensing", default-features = false }
+
+# Size-optimised profile for the future web build (iteration 5): `cargo build --profile wasm-release …`
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1

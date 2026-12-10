@@ -1,0 +1,25 @@
+[package]
+name = "immersion-platform"
+description = "Platform boundary of the immersion player: storage, HTTP, clock and event traits (pure, portable)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# The web implementations (wasm32 only): WasmClock, WasmEventSink, WasmHttpClient (`fetch`), WasmStorageBackend.
+# They talk to the JS global scope through `js-sys` (so they work in a browser, a worker and Node.js alike).
+wasm = ["dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures"]
+wasm-net = ["wasm"]
+# Native implementations (SQLite, reqwest, system clock). Never enabled for wasm32.
+native = ["dep:rusqlite", "dep:reqwest", "dep:tokio"]
+
+[dependencies]
+async-trait = "0.1"
+serde_json.workspace = true
+thiserror.workspace = true
+rusqlite = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["time"] }
+js-sys = { version = "0.3", optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Immersion — WASM core (minimal page, no UI)</title>
+<style>body{font:14px/1.5 system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;background:#0f141b;color:#e6ebf5}
+li.pass::marker{content:"✔ "} li.fail{color:#ff8a8a} li.fail::marker{content:"✘ "} code{color:#8fe0a0}</style>
+</head>
+<body>
+<h1>Immersion — noyau WASM</h1>
+<p>Page de vérification, <strong>sans interface</strong> : elle charge <code>immersion_web.wasm</code>, exécute les commandes du noyau
+(addon, dictionnaire, licence, sauvegarde) et affiche les résultats. Persistance : OPFS. Voir <code>docs/dev-setup.md</code>.</p>
+<p id="status">Chargement…</p>
+<ul id="log"></ul>
+<script type="module" src="./main.js"></script>
+</body>
+</html>

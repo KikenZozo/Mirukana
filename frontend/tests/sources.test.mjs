@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { renderSources } from '../sources.js';
+
+const P2P = 'Source P2P — non supportée dans cette version';
+const outcome = {
+  all: [{}, {}, {}],
+  meta: [{ resolution: 1080, codec: 'h265' }, { resolution: 2160 }, { resolution: 720 }],
+  views: [
+    { label: '1080p HEVC', addon_id: 'a', playable: true, disabled_reason: null },
+    { label: '2160p HEVC', addon_id: 'a', playable: false, disabled_reason: P2P },
+    { label: '720p', addon_id: 'b', playable: true, disabled_reason: null },
+  ],
+  shown: [0, 1, 2],
+  locked: false,
+};
+
+test('an infoHash source is listed, disabled, explained and not clickable', () => {
+  const html = renderSources(outcome);
+  assert.match(html, /source disabled/);
+  assert.match(html, /aria-disabled="true"/);
+  assert.ok(html.includes(P2P));
+  assert.match(html, /<button disabled/);
+  assert.ok(!html.includes('data-play="1"'), 'no play handler on the unsupported source');
+  assert.ok(html.includes('data-play="0"') && html.includes('data-play="2"'));
+});
+
+test('an unsupported source is still listed when filters hide others, and show-all restores everything', () => {
+  const filtered = { ...outcome, shown: [1] };
+  const html = renderSources(filtered);
+  assert.ok(html.includes(P2P));
+  assert.ok(!html.includes('data-play="0"'));
+  assert.match(html, /Voir toutes les sources \(2 masquées\)/);
+  const all = renderSources(filtered, { showAll: true });
+  assert.ok(all.includes('data-play="0"') && all.includes('data-play="2"'));
+});
+
+test('an empty result says so instead of failing silently', () => {
+  assert.match(renderSources({ ...outcome, shown: [] }), /Aucune source ne correspond/);
+});
+
+test('labels are escaped', () => {
+  const o = { ...outcome, views: [{ ...outcome.views[0], label: '<img onerror=x>' }, ...outcome.views.slice(1)] };
+  assert.ok(!renderSources(o).includes('<img onerror'));
+});

@@ -1,0 +1,25 @@
+[package]
+name = "immersion-web"
+description = "WebAssembly bindings: `init_core(config)` and `invoke(command, json)` over the command layer. No UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+# Everything below only exists for wasm32: on other targets the crate is empty (so `cargo test --workspace` is unaffected).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+immersion-commands.workspace = true
+immersion-core.workspace = true
+immersion-platform = { workspace = true, features = ["wasm"] }
+base64.workspace = true
+serde_json.workspace = true
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+
+# wasm-pack downloads binaryen (wasm-opt) from GitHub at build time; keep the build hermetic. Size comes from the release
+# profile below (`opt-level = "z"`, LTO, 1 codegen unit — see `docs/dev-setup.md` for the environment variables).
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false

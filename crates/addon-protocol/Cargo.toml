@@ -1,0 +1,28 @@
+[package]
+name = "addon-protocol"
+description = "Public addon protocol (manifest, endpoints, client, aggregation) for the immersion player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# `client` = the addon client, the parallel aggregation and the health tracker. They run on the platform traits
+# (`HttpClient`, `Clock`): no reqwest, no tokio, no std::time::Instant — portable to wasm32.
+default = ["client"]
+client = ["dep:futures"]
+
+[dependencies]
+immersion-platform.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+futures = { version = "0.3", default-features = false, features = ["std", "async-await"], optional = true }
+semver.workspace = true
+tracing.workspace = true
+url.workspace = true
+urlencoding.workspace = true
+
+[dev-dependencies]
+immersion-platform = { workspace = true, features = ["native"] }
+wiremock.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

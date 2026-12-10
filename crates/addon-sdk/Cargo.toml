@@ -1,0 +1,18 @@
+[package]
+name = "addon-sdk"
+description = "Minimal SDK and reference Axum server to write addons for the immersion player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+addon-protocol = { workspace = true, features = ["client"] }
+axum.workspace = true
+tower-http.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+immersion-platform = { workspace = true, features = ["native"] }
+reqwest.workspace = true
+url.workspace = true

@@ -1,0 +1,15 @@
+{
+  "id": "com.example.anime-sources",
+  "version": "1.2.3",
+  "name": "Example anime sources",
+  "description": "Reference manifest used by the test-suite",
+  "types": ["movie", "series"],
+  "catalogs": [{ "type": "series", "id": "top", "name": "Top series" }],
+  "resources": [
+    { "name": "catalog", "types": ["series"] },
+    { "name": "stream", "types": ["movie", "series"], "idPrefixes": ["anilist:"] },
+    "subtitles"
+  ],
+  "idPrefixes": ["anilist:", "tt"],
+  "protocolVersion": 1
+}

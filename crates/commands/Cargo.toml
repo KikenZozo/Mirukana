@@ -1,0 +1,19 @@
+[package]
+name = "immersion-commands"
+description = "The application command layer: one `invoke(command, json) -> json` over the portable core. No desktop shell, no OS."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+immersion-core.workspace = true
+immersion-platform.workspace = true
+addon-protocol = { workspace = true, features = ["client"] }
+licensing = { workspace = true }
+async-trait = "0.1"
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+futures = { version = "0.3", default-features = false, features = ["std", "executor"] }

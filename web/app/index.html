@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Immersion — version web</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div id="banner" hidden></div>
+<nav id="nav" aria-label="Navigation principale">
+  <strong class="brand">Immersion <span class="pill">web</span></strong>
+  <button data-view="discover">Découvrir</button>
+  <button data-view="addons">Addons</button>
+  <button data-view="dictionary">Dictionnaire</button>
+  <button data-view="support">Soutenir</button>
+</nav>
+<div id="error" role="alert" hidden></div>
+<main id="view" aria-live="polite"><p class="dim">Chargement du noyau…</p></main>
+<script src="./config.js"></script>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+[package]
+name = "immersion-core"
+description = "Business logic of the immersion player: storage, addons, AniList metadata, local library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Reserved marker: the portable core needs no native feature any more — the database engine, the HTTP client and the file system live in
+# the native crates. `cargo check -p immersion-core` passes with and without it.
+default = []
+native = []
+# Forwarded to the platform crate: declares the (unwritten) fetch-based HttpClient for the web build.
+wasm-net = ["immersion-platform/wasm-net"]
+
+[dependencies]
+immersion-platform.workspace = true
+addon-protocol = { workspace = true, features = ["client"] }
+licensing = { workspace = true }
+async-trait = "0.1"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+regex = { package = "regex-lite", version = "0.1" }
+tracing.workspace = true
+url.workspace = true
+sha2.workspace = true
+flate2 = "1"
+encoding_rs = "0.8"
+
+[dev-dependencies]
+futures = { version = "0.3", default-features = false, features = ["std", "executor"] }

@@ -1,0 +1,57 @@
+=== E2E: first launch -> addon -> play -> dictionary -> licence -> advanced feature ===
+  [PASS] E1 first launch: no catalogue request until asked
+  [PASS] E1 library empty
+  [PASS] E1 no addon
+  [PASS] E2 addon installed by URL
+== E3 dictionary installed in one click (explicit action, from the mock of the project's server) ==
+  [PASS] E3 no dictionary at first
+  [PASS] E3 dictionary installed, attribution shown
+  [PASS] 3.0 hash-only source listed, disabled, explained
+  [PASS] 3.0 disabled source has no play handler
+  video state: {"vb": null, "d": 30.008, "paused": false, "t": 3.042589429, "w": 640, "a": null, "err": null, "h": 360}
+  [PASS] 3.1 picture decoded (640x360, frames presented) — {"dropped": 0, "total": 74}
+  [PASS] 3.2 playback advances — t=3.04
+  NOTE 3.3: WebKitGTK exposes no audio decode counter and the container has no sound device: audio output is NOT verified (video+audio muxed file played without error).
+  [PASS] 3.4 Japanese subtitle shown — 'これは日本語の字幕です。\nThis is a Japanese subtitle.\n'
+  [PASS] 3.5 second-language subtitle shown (bilingual)
+== 4 dictionary click ==
+  [PASS] 4.1 dictionary popup with entry — '日本語 【にほんご】\nJapanese (language)\n＋ Sauvegarder le mot\n🔒 Analyse grammaticale de la phrase — Fonctionnalité Supporter\nVoir la page Soutenir'
+  [PASS] 4.2 word saved as flashcard — [{"meaning": "Japanese (language)", "word": "日本語", "reading": "にほんご", "sentence": "これは日本語の字幕です。", "series": "テスト", "timestamp_secs": 3.182784418, "profile_id": 1, "tags": [], "id": 1, "jlpt": 3}]
+  [PASS] 4.3 'word saved' statistics event recorded
+== 5 pitch-preserving slowdown ==
+  [PASS] 5.1 playbackRate 0.75 and preservesPitch=true — {"p": true, "r": 0.75}
+  [PASS] 5.2 media clock runs at ~0.75x — Δ=2.99s over 4s wall
+  NOTE 5.3: absence of audible distortion cannot be judged by a script in a container with no audio device; only the property is verified.
+== 6 A-B loop ==
+  [PASS] 6.1 loop repeats A-B (>=2 wraps in 10 s) — wraps=3 range=[3.3,6.5]
+  [PASS] 6.2 watch time reported by the player — {'episodes_watched': 0, 'series_completed': 0, 'series_started': 0, 'seconds_watched': 2, 'words_saved': 1}
+  [PASS] E4 sentence analysis is a locked Supporter feature without a licence
+== 7/8 licence (offline verification, real binary) ==
+  [PASS] 7.0 no licence at first
+  [PASS] 7.0 profiles locked without licence
+  [PASS] 7.0 detailed stats locked
+  [PASS] 7.1 lifetime licence accepted
+  [PASS] 7.2 profiles unlocked (creation form)
+  [PASS] 7.2 early-access badge shown
+  [PASS] 7.2 second profile created
+  [PASS] 7.2 detailed stats unlocked
+  [PASS] 7.2 sync configurable
+  [PASS] 7.2 anki export not locked
+  [PASS] 7.3 goals unlocked
+  [PASS] 7.3 grammar analysis unlocked (tokens + structure) — {"note": "Analyse approximative (segmentation par dictionnaire, règles embarquées) : elle peut se tromper.", "estimated_jlpt": 5, "sentence": "日本語を読んでいる", "toke
+-- 8: monthly licence, expired 2 days ago (inside the 3-day grace period)
+  [PASS] 8.1 grace period: still active
+-- 8: monthly licence expired 4 days ago (past the grace period)
+  [PASS] 8.2 licence shown as expired
+  [PASS] 8.2 advanced: profiles locked again
+  [PASS] 8.2 advanced: detailed stats locked
+  [PASS] 8.2 advanced: anki export locked
+  [PASS] 8.2 advanced: sync locked
+  [PASS] 8.2 advanced: goals locked
+  [PASS] 8.2 advanced: grammar analysis locked
+  [PASS] 8.3 core: raw CSV and JSON backup free with an expired licence
+  [PASS] 8.3 core: restore free with an expired licence
+  [PASS] 8.3 core: local library usable
+  [PASS] 8.3 core: flashcards list usable
+  [PASS] 8.3 core features still all listed — ['playback', 'subtitles', 'bilingual_subtitles', 'local_library', 'metadata_catalog', 'dictionary_on_click', 'pitch_preserving_slowdown', 'ab_loop', 'backup_export_csv', 'backup_export_json', 'backup_import', 'dictionary_install']
+SUMMARY E: 45/45 passed

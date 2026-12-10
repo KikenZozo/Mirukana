@@ -1,0 +1,310 @@
+[
+ {
+  "stream": "Opus/WebM tone 440 Hz",
+  "rate": 1.0,
+  "preservesPitch": true,
+  "expected_hz": 440,
+  "measured": {
+   "peak_hz": 440.0,
+   "energy_in_peak_band": 1.0,
+   "rms": 1774.2
+  },
+  "property_preservesPitch": true,
+  "media_time_advanced_s": 5.37,
+  "error": null,
+  "attempts": 1
+ },
+ {
+  "stream": "Opus/WebM tone 440 Hz",
+  "rate": 0.75,
+  "preservesPitch": true,
+  "expected_hz": 440,
+  "measured": {
+   "peak_hz": 440.0,
+   "energy_in_peak_band": 1.0,
+   "rms": 1774.3
+  },
+  "property_preservesPitch": true,
+  "media_time_advanced_s": 4.18,
+  "error": null,
+  "attempts": 1
+ },
+ {
+  "stream": "Opus/WebM tone 440 Hz",
+  "rate": 0.5,
+  "preservesPitch": true,
+  "expected_hz": 440,
+  "measured": {
+   "peak_hz": 440.0,
+   "energy_in_peak_band": 1.0,
+   "rms": 1774.7
+  },
+  "property_preservesPitch": true,
+  "media_time_advanced_s": 2.89,
+  "error": null,
+  "attempts": 1
+ },
+ {
+  "stream": "Opus/WebM tone 440 Hz",
+  "rate": 0.75,
+  "preservesPitch": false,
+  "expected_hz": 330.0,
+  "measured": {
+   "peak_hz": null,
+   "energy_in_peak_band": null,
+   "rms": 0.0,
+   "silent": true
+  },
+  "property_preservesPitch": false,
+  "media_time_advanced_s": 4.18,
+  "error": null,
+  "attempts": 2
+ },
+ {
+  "stream": "Opus/WebM tone 440 Hz",
+  "rate": 0.5,
+  "preservesPitch": false,
+  "expected_hz": 220.0,
+  "measured": {
+   "peak_hz": null,
+   "energy_in_peak_band": null,
+   "rms": 0.0,
+   "silent": true
+  },
+  "property_preservesPitch": false,
+  "media_time_advanced_s": 2.89,
+  "error": null,
+  "attempts": 2
+ },
+ {
+  "stream": "AAC/MP4 tone 440 Hz",
+  "rate": 1.0,
+  "preservesPitch": true,
+  "expected_hz": 440,
+  "measured": {
+   "peak_hz": 440.0,
+   "energy_in_peak_band": 1.0,
+   "rms": 1768.3
+  },
+  "property_preservesPitch": true,
+  "media_time_advanced_s": 5.32,
+  "error": null,
+  "attempts": 1
+ },
+ {
+  "stream": "AAC/MP4 tone 440 Hz",
+  "rate": 0.75,
+  "preservesPitch": true,
+  "expected_hz": 440,
+  "measured": {
+   "peak_hz": 440.0,
+   "energy_in_peak_band": 1.0,
+   "rms": 1776.4
+  },
+  "property_preservesPitch": true,
+  "media_time_advanced_s": 4.17,
+  "error": null,
+  "attempts": 1
+ },
+ {
+  "stream": "AAC/MP4 tone 440 Hz",
+  "rate": 0.5,
+  "preservesPitch": true,
+  "expected_hz": 440,
+  "measured": {
+   "peak_hz": 440.0,
+   "energy_in_peak_band": 1.0,
+   "rms": 1779.9
+  },
+  "property_preservesPitch": true,
+  "media_time_advanced_s": 2.88,
+  "error": null,
+  "attempts": 1
+ },
+ {
+  "stream": "AAC/MP4 tone 440 Hz",
+  "rate": 0.75,
+  "preservesPitch": false,
+  "expected_hz": 330.0,
+  "measured": {
+   "peak_hz": null,
+   "energy_in_peak_band": null,
+   "rms": 0.0,
+   "silent": true
+  },
+  "property_preservesPitch": false,
+  "media_time_advanced_s": 4.17,
+  "error": null,
+  "attempts": 2
+ },
+ {
+  "stream": "AAC/MP4 tone 440 Hz",
+  "rate": 0.5,
+  "preservesPitch": false,
+  "expected_hz": 220.0,
+  "measured": {
+   "peak_hz": null,
+   "energy_in_peak_band": null,
+   "rms": 0.0,
+   "silent": true
+  },
+  "property_preservesPitch": false,
+  "media_time_advanced_s": 2.89,
+  "error": null,
+  "attempts": 2
+ },
+ {
+  "stream": "Opus/WebM voice-like 120 Hz + harmonics",
+  "rate": 1.0,
+  "preservesPitch": true,
+  "expected_hz": 120,
+  "measured": {
+   "peak_hz": 120.0,
+   "energy_in_peak_band": 0.657,
+   "rms": 6277.9
+  },
+  "property_preservesPitch": true,
+  "media_time_advanced_s": 5.37,
+  "error": null,
+  "attempts": 1
+ },
+ {
+  "stream": "Opus/WebM voice-like 120 Hz + harmonics",
+  "rate": 0.75,
+  "preservesPitch": true,
+  "expected_hz": 120,
+  "measured": {
+   "peak_hz": 120.0,
+   "energy_in_peak_band": 0.65,
+   "rms": 6271.0
+  },
+  "property_preservesPitch": true,
+  "media_time_advanced_s": 4.18,
+  "error": null,
+  "attempts": 1
+ },
+ {
+  "stream": "Opus/WebM voice-like 120 Hz + harmonics",
+  "rate": 0.5,
+  "preservesPitch": true,
+  "expected_hz": 120,
+  "measured": {
+   "peak_hz": 120.0,
+   "energy_in_peak_band": 0.65,
+   "rms": 6271.5
+  },
+  "property_preservesPitch": true,
+  "media_time_advanced_s": 2.88,
+  "error": null,
+  "attempts": 1
+ },
+ {
+  "stream": "Opus/WebM voice-like 120 Hz + harmonics",
+  "rate": 0.75,
+  "preservesPitch": false,
+  "expected_hz": 90.0,
+  "measured": {
+   "peak_hz": null,
+   "energy_in_peak_band": null,
+   "rms": 0.0,
+   "silent": true
+  },
+  "property_preservesPitch": false,
+  "media_time_advanced_s": 4.18,
+  "error": null,
+  "attempts": 2
+ },
+ {
+  "stream": "Opus/WebM voice-like 120 Hz + harmonics",
+  "rate": 0.5,
+  "preservesPitch": false,
+  "expected_hz": 60.0,
+  "measured": {
+   "peak_hz": null,
+   "energy_in_peak_band": null,
+   "rms": 0.0,
+   "silent": true
+  },
+  "property_preservesPitch": false,
+  "media_time_advanced_s": 2.89,
+  "error": null,
+  "attempts": 2
+ },
+ {
+  "stream": "AAC/MP4 voice-like 120 Hz + harmonics",
+  "rate": 1.0,
+  "preservesPitch": true,
+  "expected_hz": 120,
+  "measured": {
+   "peak_hz": 120.0,
+   "energy_in_peak_band": 0.653,
+   "rms": 6275.9
+  },
+  "property_preservesPitch": true,
+  "media_time_advanced_s": 5.36,
+  "error": null,
+  "attempts": 1
+ },
+ {
+  "stream": "AAC/MP4 voice-like 120 Hz + harmonics",
+  "rate": 0.75,
+  "preservesPitch": true,
+  "expected_hz": 120,
+  "measured": {
+   "peak_hz": 120.0,
+   "energy_in_peak_band": 0.647,
+   "rms": 6273.6
+  },
+  "property_preservesPitch": true,
+  "media_time_advanced_s": 4.17,
+  "error": null,
+  "attempts": 1
+ },
+ {
+  "stream": "AAC/MP4 voice-like 120 Hz + harmonics",
+  "rate": 0.5,
+  "preservesPitch": true,
+  "expected_hz": 120,
+  "measured": {
+   "peak_hz": 120.0,
+   "energy_in_peak_band": 0.647,
+   "rms": 6264.9
+  },
+  "property_preservesPitch": true,
+  "media_time_advanced_s": 2.89,
+  "error": null,
+  "attempts": 1
+ },
+ {
+  "stream": "AAC/MP4 voice-like 120 Hz + harmonics",
+  "rate": 0.75,
+  "preservesPitch": false,
+  "expected_hz": 90.0,
+  "measured": {
+   "peak_hz": null,
+   "energy_in_peak_band": null,
+   "rms": 0.0,
+   "silent": true
+  },
+  "property_preservesPitch": false,
+  "media_time_advanced_s": 4.18,
+  "error": null,
+  "attempts": 2
+ },
+ {
+  "stream": "AAC/MP4 voice-like 120 Hz + harmonics",
+  "rate": 0.5,
+  "preservesPitch": false,
+  "expected_hz": 60.0,
+  "measured": {
+   "peak_hz": null,
+   "energy_in_peak_band": null,
+   "rms": 0.0,
+   "silent": true
+  },
+  "property_preservesPitch": false,
+  "media_time_advanced_s": 2.87,
+  "error": null,
+  "attempts": 2
+ }
+]

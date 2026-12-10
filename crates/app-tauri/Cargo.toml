@@ -1,0 +1,33 @@
+[package]
+name = "app-tauri"
+description = "Immersion — Tauri shell (thin: every rule lives in immersion-core)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+base64.workspace = true
+serde_json.workspace = true
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"
+immersion-core.workspace = true
+immersion-native.workspace = true
+immersion-commands.workspace = true
+immersion-platform = { workspace = true, features = ["native"] }
+addon-protocol = { workspace = true, features = ["client"] }
+licensing = { workspace = true, features = ["native"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+base64.workspace = true
+url.workspace = true
+
+[features]
+# Embed the frontend (needed for any binary that is not run through `cargo tauri dev`).
+custom-protocol = ["tauri/custom-protocol"]
+# INSECURE keys, for local development and CI test builds only (see dev-keys/README.md). Never in a release.
+dev-keys = []

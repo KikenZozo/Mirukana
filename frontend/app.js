@@ -1,0 +1,492 @@
+import { call, mediaSrc } from './api.js';
+import { renderSources } from './sources.js';
+
+const $view = document.getElementById('view');
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const views = { discover, library, flashcards, stats, addons, sync, settings, support };
+let currentView = 'discover';
+const FEATURE_LABELS = {
+  multiple_profiles: 'Profils multiples', immersion_stats: 'Statistiques d’immersion détaillées', anki_export: 'Export / import Anki',
+  cloud_sync: 'Synchronisation cloud', grammar_analysis: 'Analyse grammaticale de la phrase (bêta)', immersion_goals: 'Objectifs d’immersion et projection', advanced_stream_filters: 'Filtres de sources avancés', early_access: 'Accès anticipé (fonctions expérimentales)',
+};
+const DOCS_URL = 'docs/addon-protocol.md'; // livré avec le dépôt
+
+document.getElementById('nav').addEventListener('click', (ev) => {
+  const b = ev.target.closest('button[data-view]');
+  if (!b) return;
+  document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('active', x === b));
+  currentView = b.dataset.view;
+  views[currentView]();
+});
+
+
+// ---------- état verrouillé (Supporter) ----------
+const isLocked = (e) => String(e).startsWith('supporter_feature:');
+function goSupport() { document.querySelector('nav button[data-view=support]').click(); }
+const lockedBox = (what) => `<div class="locked">🔒 ${esc(what)} — <strong>Fonctionnalité Supporter</strong><br>
+  <button class="to-support">Voir la page Soutenir</button></div>`;
+const wireLocked = () => document.querySelectorAll('.to-support').forEach((b) => (b.onclick = goSupport));
+
+// ---------- sélecteur de profil (barre supérieure) ----------
+async function profileBar() {
+  const slot = document.getElementById('profile-slot');
+  const p = await call('profiles_list').catch(() => null);
+  if (!p) return;
+  slot.innerHTML = p.locked
+    ? `<select id="pf" title="Fonctionnalité Supporter"><option>${esc(p.profiles[0].name)}</option><option value="__locked">🔒 Fonctionnalité Supporter</option></select>`
+    : `<select id="pf">${p.profiles.map((x) => `<option value="${x.id}" ${x.id === p.active ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
+  document.getElementById('pf').onchange = async (e) => {
+    if (e.target.value === '__locked') { e.target.selectedIndex = 0; goSupport(); return; }
+    await call('profile_select', { id: +e.target.value }); profileBar(); views[currentView]();
+  };
+}
+
+// ---------- Découvrir (AniList) ----------
+async function discover() {
+  $view.innerHTML = `<h1>Découvrir</h1>
+    <div class="row">
+      <input id="q" placeholder="Rechercher un titre…" size="28">
+      <select id="genre"><option value="">Genre</option>${['Action','Comedy','Drama','Fantasy','Romance','Slice of Life','Sci-Fi'].map((g) => `<option>${g}</option>`).join('')}</select>
+      <select id="jlpt"><option value="">JLPT (estimé)</option>${['N5','N4','N3','N2','N1'].map((g) => `<option>${g}</option>`).join('')}</select>
+      <input id="year" type="number" placeholder="Année" style="width:90px">
+      <button id="go">Chercher</button>
+    </div><div id="res"></div>`;
+  const run = async () => {
+    // No request leaves the machine until the user asks (first launch makes no network call).
+    if (!localStorage.getItem('catalogOptIn') && !val('q')) {
+      document.getElementById('res').innerHTML = `<div class="empty">Le catalogue vient d’AniList (service tiers).<br>
+        <button id="optin">Charger les tendances (contacte AniList)</button></div>`;
+      document.getElementById('optin').onclick = () => { localStorage.setItem('catalogOptIn', '1'); run(); };
+      return;
+    }
+    localStorage.setItem('catalogOptIn', '1');
+    const res = document.getElementById('res');
+    res.innerHTML = '<p class="dim">Chargement…</p>';
+    try {
+      const page = await call('catalog_search', {
+        text: val('q'), genre: val('genre') || null, jlpt: val('jlpt') || null, year: val('year') ? +val('year') : null,
+      });
+      if (!page.items.length) { res.innerHTML = '<div class="empty">Aucun résultat.</div>'; return; }
+      res.innerHTML = (page.stale ? '<p class="dim">Hors ligne — données en cache.</p>' : '') +
+        `<div class="grid">${page.items.map((m) => `<div class="card" data-id="${m.id}">
+          <img loading="lazy" src="${esc(m.cover_url)}" alt=""><div class="t">${esc(m.title_native || m.title_romaji)}
+          <div class="m">${esc(m.title_romaji)} · ${m.year ?? '—'} · JLPT~${esc(m.jlpt.level)}</div></div></div>`).join('')}</div>`;
+      res.querySelectorAll('.card').forEach((c) => c.addEventListener('click', () => detail(page.items.find((m) => m.id == c.dataset.id))));
+    } catch (e) {
+      res.innerHTML = `<div class="empty err">Catalogue indisponible : ${esc(e)}<br><span class="dim">La bibliothèque locale et les addons continuent de fonctionner.</span></div>`;
+    }
+  };
+  document.getElementById('go').onclick = run;
+  document.getElementById('q').addEventListener('keydown', (e) => e.key === 'Enter' && run());
+  run();
+}
+const val = (id) => document.getElementById(id).value.trim();
+
+async function detail(m) {
+  $view.innerHTML = `<button id="back">← Retour</button>
+    <h1>${esc(m.title_native || m.title_romaji)}</h1>
+    <p class="dim">${esc(m.title_romaji)} · ${m.year ?? '—'} · ${esc(m.format)} · JLPT estimé ${esc(m.jlpt.level)} (heuristique)</p>
+    <p>${esc(m.description).replace(/&lt;br&gt;/g, ' ')}</p>
+    <div class="row"><button id="watch">Regarder</button></div><div id="streams"></div>`;
+  document.getElementById('back').onclick = discover;
+  document.getElementById('watch').onclick = async () => {
+    const box = document.getElementById('streams');
+    box.innerHTML = '<p class="dim">Interrogation des addons installés…</p>';
+    let filter = { min_resolution: null, codec: null, sub_lang: null, direct_only: false, sort: 'quality' };
+    let showAll = false;
+    const subs = await call('anime_subtitles', { anilistId: m.id }).catch(() => ({ items: [] }));
+    const load = async () => {
+      try {
+        const r = await call('anime_streams', { anilistId: m.id, filter });
+        if (r.queried === 0) {
+          box.innerHTML = `<div class="panel">Aucun addon n’est installé, donc aucune source à proposer.
+            Les addons sont des services tiers que vous choisissez vous-même. Voir l’écran « Addons ».</div>`;
+          return;
+        }
+        const o = r.outcome;
+        box.innerHTML = filterPanel(filter, o.locked) + (r.partial ? `<p class="err">${r.failures.length} addon(s) n’ont pas répondu — résultats partiels.</p>` : '') +
+          renderSources(o, { showAll });
+        wireLocked();
+        box.querySelectorAll('[data-f]').forEach((el) => (el.onchange = () => {
+          const k = el.dataset.f;
+          filter[k] = el.type === 'checkbox' ? el.checked : (el.value === '' ? null : (k === 'min_resolution' ? +el.value : el.value));
+          if (k === 'sort') filter.sort = el.value;
+          load();
+        }));
+        const t = document.getElementById('toggle-all'); if (t) t.onclick = () => { showAll = !showAll; load(); };
+        box.querySelectorAll('[data-play]').forEach((b) => b.addEventListener('click', () => player(o.all[+b.dataset.play].url, subs.items || [], m)));
+      } catch (e) { box.innerHTML = `<p class="err">${esc(e)}</p>`; }
+    };
+    load();
+  };
+}
+
+function filterPanel(f, locked) {
+  const opt = (v, cur, label) => `<option value="${v}" ${String(cur ?? '') === String(v) ? 'selected' : ''}>${label}</option>`;
+  return `<div class="panel"><strong>Filtres</strong> ${locked ? '<span class="badge">Supporter</span> <span class="dim">— seul le tri par qualité est disponible sans licence</span>' : ''}
+    <div class="row" style="margin:8px 0 0">
+      <label>Résolution min. <select data-f="min_resolution">${opt('', f.min_resolution, '—')}${[480, 720, 1080, 2160].map((r) => opt(r, f.min_resolution, r === 2160 ? '4K' : r + 'p')).join('')}</select></label>
+      <label>Codec <select data-f="codec">${opt('', f.codec, 'peu importe')}${['h264', 'h265', 'av1'].map((c) => opt(c, f.codec, c.toUpperCase())).join('')}</select></label>
+      <label>Sous-titres <select data-f="sub_lang">${opt('', f.sub_lang, 'peu importe')}${['ja', 'en', 'fr'].map((c) => opt(c, f.sub_lang, c)).join('')}</select></label>
+      <label><input type="checkbox" data-f="direct_only" ${f.direct_only ? 'checked' : ''}> URL directe uniquement</label>
+      <label>Tri <select data-f="sort">${opt('quality', f.sort, 'qualité')}${opt('size', f.sort, 'taille')}${opt('date', f.sort, 'date')}</select></label>
+    </div></div>`;
+}
+
+// ---------- Bibliothèque locale ----------
+async function library() {
+  $view.innerHTML = `<h1>Bibliothèque locale</h1>
+    <p class="dim">Vos propres fichiers, lus depuis votre disque. Aucun réseau requis pour les lire.</p>
+    <div class="row"><button id="pick">Choisir un dossier…</button><span id="scan" class="dim"></span></div><div id="items"></div>`;
+  const render = async () => {
+    const items = await call('library_items');
+    document.getElementById('items').innerHTML = items.length
+      ? items.map((it, i) => `<div class="panel"><button data-i="${i}">▶ Lire</button> ${esc(it.title_guess)}
+          ${it.season ? ' S' + it.season : ''}${it.episode ? ' E' + it.episode : ''}
+          <div class="dim">${esc(it.path)}</div></div>`).join('')
+      : '<div class="empty">Aucun fichier. Choisissez un dossier contenant vos vidéos.</div>';
+    document.querySelectorAll('#items button[data-i]').forEach((b) => b.addEventListener('click', () => player(mediaSrc(items[+b.dataset.i].path), [], null, { title: items[+b.dataset.i].title_guess, episode: items[+b.dataset.i].episode })));
+  };
+  document.getElementById('pick').onclick = async () => {
+    try {
+      const r = await call('library_choose_folder');
+      if (r) document.getElementById('scan').textContent = `${r.files_found} fichier(s) analysé(s)`;
+      render();
+    } catch (e) { document.getElementById('scan').textContent = e; }
+  };
+  render();
+}
+
+// ---------- Addons ----------
+async function addons() {
+  $view.innerHTML = `<h1>Addons</h1>
+    <p class="dim">Un addon est un service tiers, indépendant de cette application, que <em>vous</em> choisissez d’ajouter.
+    Aucun n’est fourni ni recommandé. Spécification : <code>${DOCS_URL}</code></p>
+    <div class="row"><input id="url" placeholder="https://adresse-de-l-addon/manifest.json" size="50"><button id="add">Ajouter</button></div>
+    <p id="msg"></p><div id="list"></div>`;
+  const render = async () => {
+    const list = await call('addons_list');
+    document.getElementById('list').innerHTML = list.length ? list.map((a) => `<div class="panel">
+      <strong>${esc(a.name)}</strong> <span class="pill">v${esc(a.version)}</span>
+      <span class="pill">${a.enabled ? 'activé' : 'désactivé'}</span>
+      ${a.last_error ? `<span class="err"> · ${esc(a.last_error)}</span>` : a.last_ok ? '<span class="good"> · répond</span>' : ''}
+      <div class="dim">${esc(a.description)}</div><div class="dim">${esc(a.base_url)} — ${a.resources.map(esc).join(', ')}</div>
+      <div class="row" style="margin:8px 0 0"><button data-t="${esc(a.id)}">${a.enabled ? 'Désactiver' : 'Activer'}</button>
+      <button data-r="${esc(a.id)}">Supprimer</button></div></div>`).join('')
+      : '<div class="empty">Aucun addon installé.</div>';
+    document.querySelectorAll('[data-t]').forEach((b) => b.onclick = async () => { const a = list.find((x) => x.id === b.dataset.t); await call('addon_set_enabled', { id: a.id, enabled: !a.enabled }); render(); });
+    document.querySelectorAll('[data-r]').forEach((b) => b.onclick = async () => { await call('addon_remove', { id: b.dataset.r }); render(); });
+  };
+  document.getElementById('add').onclick = async () => {
+    const msg = document.getElementById('msg');
+    msg.className = 'dim'; msg.textContent = 'Validation du manifeste…';
+    try { const m = await call('addon_install', { url: val('url') }); msg.className = 'good'; msg.textContent = `« ${m.name} » installé.`; render(); }
+    catch (e) { msg.className = 'err'; msg.textContent = `Refusé : ${e}`; }
+  };
+  render();
+}
+
+// ---------- Soutenir ----------
+async function support() {
+  const st = await call('app_status');
+  const lic = st.license;
+  const label = { none: 'Aucune licence', active: 'Licence Supporter active', expired: 'Licence expirée', invalid: 'Clé invalide' }[lic.state];
+  $view.innerHTML = `<h1>Soutenir le projet</h1>
+    <div class="notice">${esc(st.support_notice.fr)}</div>
+    <p>Le soutien débloque quelques fonctions avancées ; tout ce qui sert à regarder, lire des sous-titres et étudier reste gratuit.</p>
+    <div class="panel"><strong>${label}</strong>${lic.plan ? ` — ${esc(lic.plan)}` : ''}${lic.expires_at ? `<div class="dim">Expire le ${new Date(lic.expires_at * 1000).toLocaleDateString('fr-FR')}</div>` : ''}
+      ${lic.error ? `<div class="err">${esc(lic.error)}</div>` : ''}
+      <div class="row" style="margin-top:10px"><input id="tok" placeholder="Clé de licence (IMS1.…)" size="46"><button id="act">Activer</button>
+      ${lic.state !== 'none' ? '<button id="deact">Retirer</button>' : ''}</div><p id="lmsg" class="err"></p>
+      <div class="dim">Identifiant de cette installation : ${esc(st.machine_hash)}</div></div>
+    <h2>Fonctions avancées (Supporter)</h2><ul>${st.features.map((f) => `<li>${esc(FEATURE_LABELS[f.key] || f.key)} — ${f.enabled ? '<span class="good">actif</span>' : '🔒 inactif'}</li>`).join('')}</ul>
+    <h2>Toujours gratuit</h2><ul>${st.core_features.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>
+    <div class="panel"><strong>Lecture et ralentissement sous Linux</strong>
+      <div class="dim">Sur Linux, le ralentissement sans préservation de la hauteur peut couper le son selon la version de WebKitGTK. Utilisez la préservation de la hauteur pour un ralentissement sans coupure.</div></div>
+    <p class="dim">Conditions d’utilisation : <code>docs/CGU.md</code></p>`;
+  const again = async (p) => { try { await p; profileBar(); support(); } catch (e) { document.getElementById('lmsg').textContent = e; } };
+  document.getElementById('act').onclick = () => again(call('license_activate', { token: val('tok') }));
+  const d = document.getElementById('deact'); if (d) d.onclick = () => again(call('license_deactivate'));
+}
+
+// ---------- Lecteur ----------
+let localTitle = null, localEpisode = null;
+function player(src, subs, meta, local = {}) {
+  localTitle = local.title ?? null; localEpisode = local.episode ?? null;
+  const jp = subs.filter((s) => ['ja', 'jpn'].includes(s.lang));
+  const other = subs.filter((s) => !['ja', 'jpn'].includes(s.lang));
+  $view.innerHTML = `<button id="back">← Retour</button>
+    <video id="v" src="${esc(src)}" controls preload="metadata"></video><div id="subs"></div>
+    <div class="row" style="margin-top:10px">
+      <label>Vitesse <select id="rate">${[0.5,0.75,0.9,1,1.25].map((r) => `<option ${r === 1 ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
+      <button id="a">A</button><button id="b">B</button><button id="ab">Boucle A-B : off</button>
+      <select id="js"><option value="">Sous-titres JP</option>${jp.map((s, i) => `<option value="${i}">${esc(s.addon_id)} #${i + 1}</option>`).join('')}</select>
+      <select id="os"><option value="">2ᵉ langue</option>${other.map((s, i) => `<option value="${i}">${esc(s.lang)} (${esc(s.addon_id)})</option>`).join('')}</select>
+      <button id="file">Sous-titres locaux…</button><input id="localsub" type="file" accept=".srt,.vtt,.ass" hidden>
+    </div><div id="dict" class="panel" hidden></div>`;
+  const v = document.getElementById('v'), box = document.getElementById('subs'), dict = document.getElementById('dict');
+  document.getElementById('back').onclick = () => { v.pause(); flush(true); (meta ? discover : library)(); };
+  let cues = [], A = null, B = null, loop = false;
+  v.preservesPitch = true; v.webkitPreservesPitch = true;     // slowdown keeps the pitch
+  call('flags_list').then((fl) => { if (fl.find((f) => f.flag_name === 'experimental_compact_player' && f.enabled)) document.body.classList.add('compact'); else document.body.classList.remove('compact'); }).catch(() => {});
+  // statistics events: every 30 s of playback, and on pause / end
+  let sentAt = 0, doneSent = false;
+  const series = meta ? (meta.title_native || meta.title_romaji) : (localTitle || null);
+  const flush = (force) => {
+    const played = Math.floor(v.currentTime - sentAt);
+    if (played <= 0 || (!force && played < 30)) return;
+    sentAt = v.currentTime;
+    const done = !doneSent && v.duration > 0 && v.currentTime / v.duration >= 0.9;
+    if (done) doneSent = true;
+    call('player_progress', { seconds: played, series, episode: localEpisode ?? 1, totalEpisodes: meta?.episodes ?? null, episodeDone: done }).catch(() => {});
+  };
+  v.addEventListener('pause', () => flush(true)); v.addEventListener('ended', () => flush(true));
+  v.addEventListener('seeked', () => { sentAt = v.currentTime; });
+  document.getElementById('rate').onchange = (e) => { v.playbackRate = +e.target.value; };
+  document.getElementById('a').onclick = () => { A = v.currentTime; refreshLoop(); };
+  document.getElementById('b').onclick = () => { B = v.currentTime; refreshLoop(); };
+  const refreshLoop = () => { loop = A != null && B != null && B > A; document.getElementById('ab').textContent = loop ? `Boucle A-B : ${A.toFixed(1)}–${B.toFixed(1)}s` : 'Boucle A-B : off'; };
+  document.getElementById('ab').onclick = () => { A = B = null; refreshLoop(); };
+  v.addEventListener('timeupdate', () => {
+    flush(false);
+    if (loop && v.currentTime >= B) v.currentTime = A;
+    const c = cues.find((x) => v.currentTime >= x.start && v.currentTime <= x.end);
+    box.innerHTML = c ? `<div class="jp">${[...c.primary].map((ch, i) => `<span data-i="${i}">${esc(ch)}</span>`).join('')}</div>${c.secondary ? `<div class="sec">${esc(c.secondary)}</div>` : ''}` : '';
+    box._text = c?.primary ?? '';
+  });
+  box.addEventListener('click', async (ev) => {
+    const s = ev.target.closest('span[data-i]'); if (!s) return;
+    v.pause();
+    const sentence = box._text;
+    try {
+      const lk = await call('dictionary_lookup', { text: box._text, charIdx: +s.dataset.i });
+      const r = lk.entry;
+      dict.hidden = false;
+      dict.innerHTML = r ? `<strong>${esc(r.expression)}</strong> 【${esc(r.reading)}】<ul>${r.glosses.slice(0, 5).map((g) => `<li>${esc(g)}</li>`).join('')}</ul><button id="savew">＋ Sauvegarder le mot</button> <span id="saved" class="good"></span>`
+        : lk.installed ? '<span class="dim">Aucune entrée pour ce mot (cliquez au début d’un mot).</span>'
+        : `<span class="dim">Aucun dictionnaire importé. <button id="imp">Importer un dictionnaire…</button></span>`;
+      const imp = document.getElementById('imp'); if (imp) imp.onclick = () => call('dictionary_import');
+      const an = document.createElement('div'); an.id = 'analysis'; dict.appendChild(an);
+      if (lk.installed) call('sentence_analysis', { text: sentence, charIdx: +s.dataset.i }).then((a) => {
+        an.innerHTML = `<hr><div class="dim">Phrase analysée <span class="badge">Bêta</span></div><div class="sent">${a.tokens.map((t, i) => `<span class="tok ${i === a.clicked_token ? 'hit' : ''}" title="${esc(t.pos)}${t.gloss ? ' — ' + esc(t.gloss) : ''}">${t.reading && t.surface !== t.reading ? `<ruby>${esc(t.surface)}<rt>${esc(t.reading)}</rt></ruby>` : esc(t.surface)}</span>`).join('')}</div>
+          ${a.points.length ? `<ul>${a.points.map((p) => `<li><strong>${esc(p.pattern)}</strong> (N${p.jlpt}) — ${esc(p.meaning_fr)}</li>`).join('')}</ul>` : ''}
+          ${a.estimated_jlpt ? `<div class="dim">Niveau estimé de la structure : N${a.estimated_jlpt}</div>` : ''}<div class="dim">Analyse approximative — utilise le dictionnaire et des règles, pas un analyseur morphologique complet.</div>`;
+      }).catch((er) => { an.innerHTML = isLocked(er) ? `<hr>${lockedBox('Analyse grammaticale de la phrase (bêta)')}` : ''; wireLocked(); });
+      const sv = document.getElementById('savew');
+      if (sv) sv.onclick = async () => {
+        await call('flashcard_add', { card: { word: r.expression, reading: r.reading, meaning: r.glosses.slice(0, 3).join('; '), sentence, timestamp_secs: v.currentTime, series: series || '', jlpt: meta?.jlpt?.level ? +String(meta.jlpt.level).replace(/\D/g, '') || null : null } });
+        document.getElementById('saved').textContent = 'Mot sauvegardé ✓';
+      };
+    } catch (e) { dict.hidden = false; dict.textContent = e; }
+  });
+  const load = async () => {
+    const j = jp[+document.getElementById('js').value], o = other[+document.getElementById('os').value];
+    if (!j) { cues = []; return; }
+    try { cues = await call('subtitles_load', { url: j.url, secondaryUrl: o ? o.url : null }); } catch (e) { box.textContent = e; }
+  };
+  document.getElementById('js').onchange = load; document.getElementById('os').onchange = load;
+  document.getElementById('file').onclick = () => document.getElementById('localsub').click();
+  document.getElementById('localsub').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    cues = await call('subtitles_parse', { text: await f.text() }).catch(() => []);
+  };
+  v.play().catch(() => {});
+}
+
+// ---------- Flashcards : sauvegarde gratuite + Anki (Supporter) ----------
+const download = (name, text, type) => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` })); a.download = name; a.click();
+};
+async function flashcards() {
+  const cards = await call('flashcards_list');
+  $view.innerHTML = `<h1>Flashcards</h1>
+    <div class="panel"><strong>Vos données</strong> <span class="pill">gratuit</span>
+      <p class="dim">Sauvegardez et restaurez vos flashcards à tout moment, avec ou sans licence.</p>
+      <div class="row"><button id="bcsv">Sauvegarder (CSV)</button><button id="bjson">Sauvegarder (JSON)</button>
+        <button id="restore">Restaurer une sauvegarde…</button><input id="restf" type="file" accept=".csv,.json" hidden><span id="bmsg"></span></div></div>
+    <div class="panel"><strong>Anki</strong> <span class="badge">Supporter</span>
+      <div class="row" style="margin-top:8px"><input id="deck" placeholder="Deck Anki" value="Immersion">
+        <button id="exp">Exporter vers Anki (CSV, tags avancés)</button><button id="imp">Importer un CSV Anki…</button><input id="impf" type="file" accept=".csv" hidden>
+        <span class="dim">Export APKG avec médias : prévu plus tard.</span></div><div id="alock"></div><span id="amsg"></span></div>
+    ${cards.length ? `<table><tr><th>Mot</th><th>Lecture</th><th>Sens</th><th>Série</th></tr>${cards.map((c) => `<tr><td>${esc(c.word)}</td><td>${esc(c.reading)}</td><td>${esc(c.meaning)}</td><td>${esc(c.series)}</td></tr>`).join('')}</table>`
+      : '<div class="empty">Aucune carte. Cliquez un mot dans les sous-titres pour le sauvegarder.</div>'}`;
+  const say = (id, m) => (document.getElementById(id).textContent = m);
+  document.getElementById('bcsv').onclick = async () => { const r = await call('backup_export', { format: 'csv' }); download(r.filename, r.content, 'text/csv'); say('bmsg', `${r.count} carte(s) sauvegardée(s).`); };
+  document.getElementById('bjson').onclick = async () => { const r = await call('backup_export', { format: 'json' }); download(r.filename, r.content, 'application/json'); say('bmsg', `${r.count} carte(s) sauvegardée(s).`); };
+  document.getElementById('restore').onclick = () => document.getElementById('restf').click();
+  document.getElementById('restf').onchange = async (e) => {
+    try { const r = await call('backup_import', { text: await e.target.files[0].text() }); say('bmsg', `${r.added} restaurée(s), ${r.skipped} déjà présente(s).`); flashcards(); }
+    catch (er) { say('bmsg', er); }
+  };
+  const fail = (e) => {
+    if (isLocked(e)) { document.getElementById('alock').innerHTML = lockedBox('Export / import Anki avancés'); wireLocked(); }
+    else say('amsg', e);
+  };
+  document.getElementById('exp').onclick = async () => {
+    try { download('immersion-anki.csv', await call('anki_export', { deck: val('deck') }), 'text/csv'); say('amsg', 'Export prêt.'); } catch (e) { fail(e); }
+  };
+  document.getElementById('imp').onclick = () => document.getElementById('impf').click();
+  document.getElementById('impf').onchange = async (e) => {
+    try { const r = await call('anki_import', { text: await e.target.files[0].text() }); say('amsg', `${r.added} ajoutée(s), ${r.duplicates_skipped} doublon(s) ignoré(s).`); flashcards(); }
+    catch (er) { fail(er); }
+  };
+}
+
+// ---------- Statistiques ----------
+async function stats(days = 7) {
+  const s = await call('stats_summary', { days });
+  const t = s.totals, h = (sec) => `${Math.floor(sec / 3600)} h ${Math.floor((sec % 3600) / 60)} min`;
+  let detail;
+  if (s.locked) detail = lockedBox('Graphe temporel et progression par série');
+  else {
+    const d = s.detailed, max = Math.max(60, ...d.days.map((x) => x.seconds_watched)), w = 600 / d.days.length;
+    detail = `<div class="row">${[7, 30, 90].map((n) => `<button data-d="${n}" ${n === days ? 'class="active"' : ''}>${n} jours</button>`).join('')}</div>
+      <svg class="chart" viewBox="0 0 600 140" width="100%" role="img" aria-label="Minutes regardées par jour">
+      ${d.days.map((x, i) => { const hh = (x.seconds_watched / max) * 110; return `<rect x="${i * w + 1}" y="${120 - hh}" width="${Math.max(1, w - 2)}" height="${hh}"><title>${x.date} : ${Math.round(x.seconds_watched / 60)} min, ${x.words_saved} mots</title></rect>`; }).join('')}
+      <text x="0" y="136">${d.days[0].date}</text><text x="540" y="136">${d.days[d.days.length - 1].date}</text></svg>
+      <h2>Séries en cours</h2>${d.in_progress.length ? `<ul>${d.in_progress.map((p) => `<li>${esc(p.series)} — ${p.episodes_seen}${p.total_episodes ? ' / ' + p.total_episodes : ''} épisodes</li>`).join('')}</ul>` : '<p class="dim">Aucune.</p>'}`;
+  }
+  $view.innerHTML = `<h1>Statistiques</h1>
+    <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))">
+      <div class="panel"><div class="dim">Temps regardé</div><strong>${h(t.seconds_watched)}</strong></div>
+      <div class="panel"><div class="dim">Mots sauvegardés</div><strong>${t.words_saved}</strong></div>
+      <div class="panel"><div class="dim">Épisodes</div><strong>${t.episodes_watched}</strong></div>
+      <div class="panel"><div class="dim">Séries commencées / terminées</div><strong>${t.series_started} / ${t.series_completed}</strong></div></div>${detail}`;
+  wireLocked();
+  document.querySelectorAll('[data-d]').forEach((b) => (b.onclick = () => stats(+b.dataset.d)));
+  goalsSection();
+}
+
+const KIND = { minutes_watched: 'Minutes regardées', episodes_watched: 'Épisodes regardés', words_saved: 'Mots sauvegardés' };
+const PERIOD = { daily: 'par jour', weekly: 'par semaine', monthly: 'par mois' };
+async function goalsSection() {
+  const g = await call('goals_progress');
+  const box = document.createElement('div'); box.id = 'goals'; $view.appendChild(box);
+  if (g.locked) { box.innerHTML = '<h2>Objectifs</h2>' + lockedBox('Objectifs d’immersion et projection'); wireLocked(); return; }
+  const proj = (p) => ({ achieved: 'Objectif atteint.', not_started: 'Pas encore commencé.' }[p.state]
+    || (p.state === 'on_track' ? `À ce rythme, vous atteignez l’objectif le ${new Date(p.date).toLocaleDateString('fr-FR')}.` : `En retard de ${p.missing} à ce rythme.`));
+  box.innerHTML = `<h2>Objectifs</h2>${g.goals.map((x) => `<div class="panel"><strong>${KIND[x.goal.kind]}</strong> ${PERIOD[x.goal.period]} — ${x.current} / ${x.goal.target} ${esc(x.unit)}
+      <div class="bar"><div style="width:${Math.round(x.fraction * 100)}%"></div></div>
+      <div class="dim">${esc(proj(x.projection))} Série : ${x.streak} période${x.streak > 1 ? 's' : ''}.</div>
+      ${x.notice ? `<div class="notice">${esc(x.notice)}</div>` : ''}
+      <button data-clear="${x.goal.kind}">Retirer</button></div>`).join('') || '<p class="dim">Aucun objectif. Fixez-en un ci-dessous.</p>'}
+    <div class="row"><select id="gk">${Object.entries(KIND).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+      <select id="gp">${Object.entries(PERIOD).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+      <input id="gt" type="number" min="1" value="30" style="width:90px"><button id="gset">Fixer l’objectif</button></div><p id="gmsg" class="err"></p>`;
+  document.getElementById('gset').onclick = async () => {
+    try { await call('goal_set', { kind: val('gk'), period: val('gp'), target: +val('gt') }); stats(); } catch (e) { document.getElementById('gmsg').textContent = e; }
+  };
+  box.querySelectorAll('[data-clear]').forEach((b) => (b.onclick = async () => { await call('goal_clear', { kind: b.dataset.clear }); stats(); }));
+}
+
+// ---------- Dictionnaire (installation en un clic, gratuit) ----------
+async function dictionaryPanel(target) {
+  const d = await call('dict_status');
+  target.innerHTML = `<h2>Dictionnaire japonais</h2>
+    ${d.installed ? `<div class="panel">Installé — version ${esc(d.installed.version)} (${d.installed.entries || '?'} entrées). Fonctionne hors ligne.
+        <div class="row" style="margin-top:8px"><button id="dcheck">Vérifier les mises à jour</button><span id="dmsg" class="dim"></span></div></div>`
+      : `<div class="panel">Aucun dictionnaire installé. Dictionnaire japonais-français/anglais basé sur JMdict (licence CC BY-SA).
+        Téléchargement unique (~9 Mo), depuis le serveur du projet, uniquement si vous cliquez.
+        <div class="row" style="margin-top:8px"><button id="dget">Télécharger</button><button id="dcustom">Importer un dictionnaire personnalisé…</button><span id="dmsg" class="dim"></span></div></div>`}
+    <p class="dim">${esc(d.attribution)}</p>`;
+  const msg = (t, cls = 'dim') => { const m = document.getElementById('dmsg'); m.className = cls; m.textContent = t; };
+  const get = document.getElementById('dget');
+  if (get) get.onclick = async () => {
+    try {
+      msg('Interrogation du serveur…');
+      const c = await call('dict_check');
+      msg(`Téléchargement de ${(c.manifest.size_bytes / 1e6).toFixed(0)} Mo…`);
+      await call('dict_install'); dictionaryPanel(target);
+    } catch (e) { msg(String(e), 'err'); }
+  };
+  const cust = document.getElementById('dcustom'); if (cust) cust.onclick = async () => { try { if (await call('dictionary_import')) dictionaryPanel(target); } catch (e) { msg(e, 'err'); } };
+  const chk = document.getElementById('dcheck');
+  if (chk) chk.onclick = async () => {
+    try {
+      const c = await call('dict_check');
+      if (c.update_available) { msg(`Nouvelle version ${c.manifest.version} disponible. `); const b = document.createElement('button'); b.textContent = 'Mettre à jour'; b.onclick = async () => { await call('dict_install'); dictionaryPanel(target); }; document.getElementById('dmsg').appendChild(b); }
+      else msg('À jour.');
+    } catch (e) { msg(String(e), 'err'); }
+  };
+}
+
+// ---------- Mises à jour (action explicite uniquement) ----------
+function updatePanel(box) {
+  box.innerHTML = `<h2>Mises à jour</h2><div class="panel">Aucune vérification n’est faite automatiquement.
+    <div class="row" style="margin-top:8px"><button id="ucheck">Rechercher une mise à jour</button><span id="umsg" class="dim"></span></div></div>`;
+  const msg = (t, c = 'dim') => { const m = document.getElementById('umsg'); m.className = c; m.textContent = t; };
+  document.getElementById('ucheck').onclick = async () => {
+    try {
+      msg('Recherche…');
+      const r = await call('update_check');
+      if (!r.available) return msg(`Version ${r.current} : à jour.`);
+      msg(`Version ${r.available.version} disponible (actuelle : ${r.current}). `);
+      const b = document.createElement('button'); b.textContent = 'Installer (signature vérifiée)';
+      b.onclick = async () => { try { msg('Téléchargement et vérification…'); const i = await call('update_install'); msg(i.installed ? 'Installée : redémarrez l’application.' : 'Rien à installer.', 'good'); } catch (e) { msg(`Échec, version actuelle conservée : ${e}`, 'err'); } };
+      document.getElementById('umsg').appendChild(b);
+    } catch (e) { msg(`Impossible de vérifier : ${e}`, 'err'); }
+  };
+}
+
+// ---------- Synchronisation (interface seulement) ----------
+async function sync() {
+  const st = await call('sync_status');
+  const label = { not_configured: 'non configurée', pending: 'en attente', synced: 'synchronisée', error: 'erreur' }[st.status.state];
+  $view.innerHTML = `<h1>Synchronisation</h1>
+    <p class="dim">Interface prête pour un futur service ; aucun serveur n’est fourni dans cette version.</p>
+    <div class="panel"><strong>État : <span id="sstate">${label}</span></strong>${st.status.detail && typeof st.status.detail === 'string' ? ` — ${esc(st.status.detail)}` : ''}</div>
+    ${st.locked ? lockedBox('Synchronisation cloud') + '<div class="row" style="margin-top:12px"><button id="conf">Configurer</button></div>' : `
+    <div class="panel"><div class="row"><input id="surl" placeholder="https://…" size="40" value="${esc(st.config.backend_url)}">
+      <input id="stok" type="password" placeholder="${st.config.has_token ? '•••• (enregistré)' : 'Jeton'}" size="24"><button id="conf">Enregistrer</button></div><p id="smsg" class="err"></p></div>`}`;
+  wireLocked();
+  document.getElementById('conf').onclick = async () => {
+    if (st.locked) return goSupport();            // locked: « Configurer » opens the Support page
+    try { await call('sync_configure', { url: val('surl'), token: val('stok') }); sync(); } catch (e) { document.getElementById('smsg').textContent = e; }
+  };
+}
+
+// ---------- Réglages : profils, indicateurs ----------
+async function settings() {
+  const p = await call('profiles_list'), flags = await call('flags_list');
+  $view.innerHTML = `<h1>Réglages</h1><h2>Profils</h2>
+    ${p.locked ? lockedBox('Profils multiples') : ''}
+    <table>${p.profiles.map((x) => `<tr><td>${esc(x.name)}${x.is_default ? ' <span class="pill">par défaut</span>' : ''}${x.id === p.active ? ' <span class="pill">actif</span>' : ''}</td>
+      <td>${x.jlpt_level ? 'N' + x.jlpt_level : ''}</td><td>${x.is_default ? '' : `<button data-del="${x.id}">Supprimer</button>`}</td></tr>`).join('')}</table>
+    ${p.locked ? '' : `<div class="row" style="margin-top:10px"><input id="pn" placeholder="Nom du profil"><select id="pj"><option value="">JLPT</option>${[5, 4, 3, 2, 1].map((n) => `<option value="${n}">N${n}</option>`).join('')}</select><button id="pa">Ajouter</button></div><p id="pmsg" class="err"></p>`}
+    <div id="dictbox"></div>
+    <div id="updbox"></div>
+    <h2>Analyse grammaticale <span class="badge">Bêta</span></h2>
+    <p class="dim">Analyse la phrase entière au clic (segmentation, furigana, structures). Approximative : elle utilise le dictionnaire et des règles, pas un analyseur morphologique complet. Fonction Supporter.</p>
+    <h2>Fonctions expérimentales</h2>
+    ${flags.map((f) => `<div class="panel">${esc(f.description)}${f.experimental ? '<span class="badge">Expérimental</span>' : ''}
+      <span class="pill">${f.enabled ? 'actif' : 'inactif'}</span></div>`).join('')}
+    ${flags.some((f) => f.experimental && !f.enabled) ? '<p class="dim">Les fonctions expérimentales « Supporter » sont réservées aux supporters (accès anticipé).</p>' : ''}`;
+  wireLocked();
+  dictionaryPanel(document.getElementById('dictbox'));
+  updatePanel(document.getElementById('updbox'));
+  document.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => { await call('profile_delete', { id: +b.dataset.del }); profileBar(); settings(); }));
+  const pa = document.getElementById('pa');
+  if (pa) pa.onclick = async () => {
+    try { await call('profile_create', { name: val('pn'), jlptLevel: val('pj') ? +val('pj') : null }); profileBar(); settings(); }
+    catch (e) { document.getElementById('pmsg').textContent = e; }
+  };
+}
+
+profileBar();
+discover();
+(async () => {
+  const st = await call('app_status').catch(() => null);
+  if (st && st.dev_keys) { const b = document.createElement('div'); b.className = 'notice'; b.style.borderColor = '#d84b4b'; b.textContent = 'BUILD DE DÉVELOPPEMENT — clés de développement intégrées (licences et mises à jour forgeables). Ne pas distribuer.'; document.body.insertBefore(b, document.getElementById('view')); }
+  const d = await call('dict_status').catch(() => null);
+  if (d && !d.installed && !localStorage.getItem('dictBannerDismissed')) {
+    const b = document.createElement('div'); b.className = 'notice'; b.id = 'dictbanner';
+    b.innerHTML = 'Installez le dictionnaire japonais (JMdict, gratuit) pour traduire au clic. <button id="dbgo">Installer</button> <button id="dbno">Plus tard</button>';
+    document.body.insertBefore(b, document.getElementById('view'));
+    document.getElementById('dbgo').onclick = () => { b.remove(); document.querySelector('nav button[data-view=settings]').click(); };
+    document.getElementById('dbno').onclick = () => { localStorage.setItem('dictBannerDismissed', '1'); b.remove(); };
+  }
+  const g = await call('goals_progress').catch(() => null);
+  const n = g && g.goals.find((x) => x.notice);
+  if (n) { const t = document.createElement('div'); t.className = 'notice'; t.textContent = n.notice; document.body.insertBefore(t, document.getElementById('view')); setTimeout(() => t.remove(), 8000); }
+})();

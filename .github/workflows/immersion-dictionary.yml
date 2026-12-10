@@ -1,0 +1,56 @@
+name: Immersion — publish the dictionary asset
+
+# Builds the dictionary asset from the official jmdict-simplified release (JMdict, CC BY-SA 4.0) and publishes it as the
+# GitHub Release "dictionary" of this repository: that is the URL the application downloads from, on user click only.
+# Run it manually (workflow_dispatch). NOTE: release assets of a PRIVATE repository are not downloadable by end users:
+# the repository (or another public host) must be public for the one-click install to work for them.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Dictionary version label (default: the JMdict date)"
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the official jmdict-simplified release (English glosses)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p src && cd src
+          gh release download --repo scriptin/jmdict-simplified --pattern 'jmdict-eng-*.json.zip' --pattern 'jmdict-eng-*.json.tgz' || true
+          ls -la
+          for z in jmdict-eng-*.zip; do [ -f "$z" ] && unzip -o "$z"; done
+          for t in jmdict-eng-*.tgz; do [ -f "$t" ] && tar xzf "$t"; done
+          ls -la
+      - name: Build the asset
+        run: |
+          F=$(ls src/jmdict-eng-*.json | head -1)
+          V="${{ github.event.inputs.version }}"
+          [ -n "$V" ] || V=$(python3 -c "import json,sys; print(json.load(open('$F'))['dictDate'])")
+          python3 scripts/build_dictionary_release.py "$F" "$V" "https://github.com/${{ github.repository }}/releases/download/dictionary" out
+      - name: Publish the release "dictionary"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete dictionary --yes --cleanup-tag || true
+          gh release create dictionary out/jmdict.json.gz out/manifest.json out/ATTRIBUTION.txt \
+            --title "Dictionnaire japonais (JMdict)" \
+            --notes "Asset téléchargé par l'application sur clic de l'utilisateur. Données issues de JMdict, © Electronic Dictionary Research and Development Group, licence CC BY-SA 4.0 (https://www.edrdg.org/edrdg/licence.html), converties avec jmdict-simplified. Ce fichier dérivé est sous CC BY-SA 4.0. Le SHA-256 de jmdict.json.gz est dans manifest.json."
+      - name: Verify (re-download and check the SHA-256)
+        run: |
+          # downloadable only if the repository is public; a private repository answers 404 here
+          curl -fsSL "https://github.com/${{ github.repository }}/releases/download/dictionary/manifest.json" -o m.json \
+            && python3 - <<'PY'
+          import hashlib, json, urllib.request
+          m = json.load(open('m.json'))
+          b = urllib.request.urlopen(m['url']).read()
+          assert hashlib.sha256(b).hexdigest() == m['sha256'], 'sha256 mismatch'
+          print('OK', m['version'], len(b), 'bytes')
+          PY
