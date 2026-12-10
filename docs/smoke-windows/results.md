@@ -25,11 +25,11 @@ Installateur produit par le workflow *Immersion — release installers* (lanceme
 | 1 | Réseau coupé / aucune alerte pare-feu | non précisé |
 | 3 | Codecs : WebM VP8/Opus **et** MP4 H.264/AAC ; HEVC/AV1 | non précisé |
 | 3b | Polices japonaises (sous-titres, popup, furigana) | non précisé |
-| 4 | Dictionnaire (téléchargement impossible : dépôt privé, asset non publié) | **non testé** |
+| 4 | Dictionnaire : Réglages → Télécharger (asset publié sur le dépôt public, SHA-256 vérifié par la CI) puis recherche | ✅ « le dictionnaire marche » (déclaré, sans détail : usage hors ligne non précisé) |
 | 5–6 | Ralentissement, boucle A-B (écoute humaine) | **non testé** |
 | 7–8 | Licences `lifetime`, `monthly -2` (grâce), `monthly -4` (verrouillée) | ✅ « les licences marchent » (déclaré globalement, **sans détail par licence** ni captures) ; émises avec la clé de production du propriétaire, installateur issu du nouveau dépôt (dry-run depuis `main`) |
 | P | Permissions fichiers (dossier non choisi non lisible, `%APPDATA%`) | non précisé |
 | U | Désinstallation | **non testé** |
 
 ## Conclusion
-Parcours de base **réussi sur Windows** selon le propriétaire : installation, démarrage, lecture, addon. **La release publique reste bloquée** tant que les lignes « non testé / non précisé » (dictionnaire installé depuis l'asset publié, permissions, désinstallation, codecs, polices, détail des licences) ne sont pas jouées. Le dépôt est public et l'asset du dictionnaire publié. Aucun défaut bloquant n'a été signalé.
+Parcours de base **réussi sur Windows** selon le propriétaire : installation, démarrage, lecture, addon. **La release publique reste bloquée** tant que les lignes « non testé / non précisé » (permissions, désinstallation, codecs, polices, détail des licences) ne sont pas jouées. Le dépôt est public et l'asset du dictionnaire publié. Aucun défaut bloquant n'a été signalé.
