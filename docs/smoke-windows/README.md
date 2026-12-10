@@ -41,3 +41,16 @@ Prérequis : Windows 10/11 avec WebView2 (inclus dans Windows 11), un PC *propre
 * Chemins Windows dans la portée du protocole d'assets (`C:\…` avec `\`) : `allow_directory` + `convertFileSrc` doivent s'accorder.
 * `asset://` sur WebView2 s'écrit `http://asset.localhost/…` : la CSP de `tauri.conf.json` l'autorise explicitement.
 * WebView2 ne lit pas tous les codecs (HEVC dépend de l'extension Microsoft ; AV1 dépend du matériel/extension).
+
+## Contenu de test réel (addon « Ma bibliothèque »)
+Pour jouer le parcours avec **vos propres fichiers japonais** (aucun contenu n'est fourni par le projet) : suivez `docs/addon-local-library.md`. L'addon est un projet séparé, non préinstallé.
+
+| # | Étape | Attendu |
+|---|---|---|
+| C1 | Lancer `local-library-addon` sur un dossier de test, installer `http://127.0.0.1:7100/manifest.json` dans **Addons** | « installé » ; le pare-feu Windows ne demande rien (boucle locale) |
+| C2 | Titre AniList lié au fichier → **Sources** | la source « Bibliothèque locale » est lisible (non grisée) |
+| C3 | Lire ; avancer et reculer dans la vidéo | image + son ; le seeking fonctionne (plages `Range`) |
+| C4 | Sous-titres `.ja.srt` + `.en.srt` | les deux langues proposées, mode bilingue ; un `.ass` s'affiche (styles perdus) |
+| C5 | Cliquer un mot japonais | popup du dictionnaire, mot sauvegardable |
+| C6 | Export CSV | fichier produit (gratuit, même sans licence) |
+| C7 | Arrêter l'addon pendant la lecture | pas de plantage de l'application |

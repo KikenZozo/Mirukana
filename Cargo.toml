@@ -10,6 +10,8 @@ members = [
     "crates/addon-sdk",
     "crates/core",
     "crates/licensing",
+    # Independent addon project (NOT part of the application, never bundled or referenced by it): see addons/local-library/README.md
+    "addons/local-library",
 ]
 
 [workspace.package]
