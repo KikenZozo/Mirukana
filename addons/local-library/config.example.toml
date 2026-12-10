@@ -1,0 +1,12 @@
+# Copy to config.toml and edit. Run:  local-library-addon config.toml
+library_path = "C:/Videos/Anime"     # YOUR folder of videos (required)
+# port = 7100                         # default 7100
+# bind = "127.0.0.1"                  # default: this machine only
+# max_depth = 1                       # 1 = only the files directly in library_path; 2 = one level of sub-folders...
+# allowed_origins = ["http://localhost:8080"]   # only for the WEB version of the player (CORS); the desktop app does not need it
+# cache_dir = "C:/Temp/immersion-posters"       # where extracted posters are cached
+
+# Link an AniList title to a file, so it appears under "Sources" in the application.
+# (A file name that contains `anilist-1535`, e.g. "[anilist-1535] Death Note - 01.mkv", works as well, without this table.)
+[anilist]
+# 1535 = "Death Note - 01.mkv"
