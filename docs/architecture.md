@@ -57,16 +57,42 @@ le webview lit directement l'URL de l'addon. Les commandes IPC ne renvoient que 
 `ipc_audit` refuse tout `Vec<u8>`/`Bytes` dans leurs signatures et `ipc_guard` borne les réponses à 1 Mio.
 
 ## Sources `infoHash` dans l'interface
-Une source `infoHash` n'est pas résolue dans cette version. Comportement imposé :
-* elle est **affichée** dans la liste (jamais retirée, y compris quand des filtres masquent d'autres lignes) ;
-* **grisée**, bouton désactivé (`disabled`, `aria-disabled`), sans gestionnaire de lecture, avec
-  le libellé « Source P2P — non supportée dans cette version » ;
-* une source sans URL ni hash est aussi listée, désactivée, avec « Source sans adresse lisible » ;
-* aucun échec silencieux : pas de ligne qui disparaît, pas de clic sans effet.
+Une source qui n'a pas d'URL mais un `infoHash` valide (40 caractères hexadécimaux) + `fileIdx` optionnel est
+**toujours affichée** (jamais retirée, y compris quand des filtres masquent d'autres lignes). Son état dépend de l'hôte :
 
-Implémentation : `core::stream_filters::source_view` (vue de chaque source) et
-`frontend/sources.js` (rendu pur). Tests : `info_hash_sources_are_listed_disabled_and_explained`
-(Rust) et `frontend/tests/sources.test.mjs` (`node --test frontend/tests/sources.test.mjs`).
+| Hôte | Rendu | Au clic |
+|---|---|---|
+| **Desktop (Tauri)** | normal (`<div class="panel source engine">`, bouton actif, `data-play`) | `openSource` (`frontend/app.js`) appelle la commande native `play_torrent(infoHash, fileIdx)`, affiche « Recherche de la source… » sur la ligne, puis passe l'URL reçue au lecteur. Un échec reste affiché sur la ligne. |
+| **Web (wasm)** | grisée, bouton `disabled`, `aria-disabled`, sans gestionnaire, libellé « Source lisible uniquement dans l'application de bureau » | rien (le bouton est désactivé) |
+
+* Un `infoHash` mal formé, ou une source sans URL ni hash, est grisé(e) avec « Source sans adresse lisible » sur tous les hôtes.
+* Aucun échec silencieux : pas de ligne qui disparaît, pas de clic sans effet.
+
+Implémentation : `core::stream_filters::source_view` (champ `engine` de chaque vue), `frontend/sources.js`
+(rendu pur, option `engine`), `frontend/app.js` (`openSource`). Tests : `info_hash_sources_are_listed_disabled_and_explained`
+(Rust), `frontend/tests/sources.test.mjs` (`node --test frontend/tests/sources.test.mjs`).
+
+### Moteur local (`immersion-torrent`)
+* **Où** : crate `crates/immersion-torrent` (moteur `librqbit` 8.x, sans OpenSSL : `rust-tls`). Il n'est **pas** dans
+  `immersion-commands` (qui doit rester portable vers wasm : ni tokio, ni sockets) : la commande `play_torrent` vit dans
+  `app-tauri` (`commands.rs`), comme les autres commandes natives.
+* **Réseau (C1)** : rien ne démarre au lancement. La session (DHT, pairs) est créée par le **premier** `play_torrent`, donc par un clic
+  de l'utilisateur ; `Shared.torrents` est un `OnceCell` vide jusque-là. Rien n'est écrit hors du dossier de données
+  (`app_cache_dir()/sources`) : ni persistance de session, ni état DHT.
+* **Flux** : `play_torrent` valide l'`infoHash` (40 hex ; construit `magnet:?xt=urn:btih:…` lui-même, donc un addon ne peut pas
+  injecter d'autres paramètres), ajoute la source **en pause** (résolution des métadonnées, 60 s max), choisit le fichier
+  (`fileIdx`, sinon le plus gros), ne télécharge **que ce fichier** (`only_files`), démarre, et répond `{"url": "http://127.0.0.1:<port>/torrents/<hash>/stream/<n>"}`.
+  Le lecteur lit cette URL : aucun octet vidéo ne passe par l'IPC (CA7) et rien n'est relayé (l'application ne proxifie pas un flux d'addon).
+* **Serveur local** (`immersion-torrent/src/server.rs`) : boucle locale uniquement, port libre choisi par l'OS, **une seule route en lecture**
+  (rien ne peut être ajouté, mis en pause ni supprimé par HTTP), requêtes dont l'en-tête `Host` n'est pas `127.0.0.1:<port>`/`localhost:<port>`
+  refusées (DNS rebinding). `Range` : `bytes=a-b`, `bytes=a-`, `bytes=-n`, 206 + `Content-Range`, 416 hors du fichier, `HEAD`.
+  Le serveur HTTP intégré à `librqbit` n'est volontairement **pas** utilisé : sa route de streaming ne comprend que `bytes=N-` et répond
+  `200` + fichier entier à `bytes=0-1`, la sonde de WebKit (WebKitGTK, WKWebView).
+* **Disque** : les pièces téléchargées restent dans `app_cache_dir()/sources` ; aucun nettoyage automatique pour l'instant.
+* **Tests** (hors ligne, sans Internet) : `cargo test -p immersion-torrent` — un pair `librqbit` en boucle locale sert un torrent de deux fichiers ;
+  on vérifie magnet → métadonnées → fichier → 200 / 206 / 416 / HEAD / Host refusé, et la chaîne complète depuis un addon mock
+  (`tests/addon_chain.rs`). L'analyse des réponses d'addon est testée dans `crates/addon-protocol/tests/hash_sources.rs`.
+* **Non vérifié** par ces tests : la lecture dans les webviews réelles (WebKitGTK, WKWebView, WebView2), et un vrai essaim public.
 
 ## Portabilité de `core` (préparation du web)
 Objectif : que `core` tourne un jour en WebAssembly. **Rien n'est construit pour le web** (ni `wasm-bindgen`, ni `wasm-pack`, ni UI navigateur) ;
@@ -81,7 +107,8 @@ Objectif : que `core` tourne un jour en WebAssembly. **Rien n'est construit pour
 | **`immersion-core`** | Toute la logique métier (stockage via `StorageBackend`, HTTP via `HttpClient`, horloge via `Clock`) | platform, addon-protocol, licensing, serde, regex, sha2, flate2, encoding_rs — **ni rusqlite, ni reqwest, ni tauri, ni tokio, ni walkdir** |
 | **`immersion-commands`** | **La couche de commandes** : `App::invoke(command, json) -> json` (routage, sérialisation, erreurs, garde 1 Mio), partagée par le desktop et le web. `LicenseStorage` (jeton de licence) | core, platform, addon-protocol, licensing — **aucune dépendance à Tauri, rusqlite, reqwest, tokio** |
 | `immersion-native` | `boot`/`AppState` (= `App` + dossier de données), store de licence chiffré (fichier), parcours de dossiers, conversion d'un dictionnaire SQLite hérité | commands, core, platform(native), licensing(native), walkdir, rand, rusqlite |
-| `app-tauri` | Une commande générique `invoke` qui **délègue** à `immersion-commands`, plus 4 commandes qui exigent une boîte de dialogue ou le système de fichiers (`library_choose_folder`, `dictionary_import`, `update_*`) ; `TauriEventSink` | commands, native, platform(native) |
+| `app-tauri` | Une commande générique `invoke` qui **délègue** à `immersion-commands`, plus les commandes qui exigent une boîte de dialogue, le système de fichiers ou le moteur local (`library_choose_folder`, `dictionary_import`, `update_*`, `play_torrent`) ; `TauriEventSink` | commands, native, platform(native), immersion-torrent |
+| `immersion-torrent` | Moteur local de lecture des sources `infoHash` (desktop seulement) : session `librqbit` + serveur HTTP de boucle locale | librqbit, axum, tokio |
 | **`immersion-web`** | **Liaisons wasm-bindgen** : `init_core(config)`, `invoke(command, json)` + exports de diagnostic. Aucune UI. Vide hors `wasm32` | commands, core, platform(wasm) |
 
 ### Les traits (`immersion-platform`) et leurs implémentations

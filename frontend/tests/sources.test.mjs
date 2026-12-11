@@ -2,20 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderSources } from '../sources.js';
 
-const P2P = 'Source P2P — non supportée dans cette version';
+const P2P = "Source lisible uniquement dans l'application de bureau";
 const outcome = {
   all: [{}, {}, {}],
   meta: [{ resolution: 1080, codec: 'h265' }, { resolution: 2160 }, { resolution: 720 }],
   views: [
     { label: '1080p HEVC', addon_id: 'a', playable: true, disabled_reason: null },
-    { label: '2160p HEVC', addon_id: 'a', playable: false, disabled_reason: P2P },
+    { label: '2160p HEVC', addon_id: 'a', playable: false, engine: true, disabled_reason: P2P },
     { label: '720p', addon_id: 'b', playable: true, disabled_reason: null },
   ],
   shown: [0, 1, 2],
   locked: false,
 };
 
-test('an infoHash source is listed, disabled, explained and not clickable', () => {
+test('without a local engine (web) an infoHash source is listed, disabled, explained and not clickable', () => {
   const html = renderSources(outcome);
   assert.match(html, /source disabled/);
   assert.match(html, /aria-disabled="true"/);
@@ -23,6 +23,19 @@ test('an infoHash source is listed, disabled, explained and not clickable', () =
   assert.match(html, /<button disabled/);
   assert.ok(!html.includes('data-play="1"'), 'no play handler on the unsupported source');
   assert.ok(html.includes('data-play="0"') && html.includes('data-play="2"'));
+});
+
+test('with the local engine (desktop) an infoHash source is playable like the others', () => {
+  const html = renderSources(outcome, { engine: true });
+  assert.ok(html.includes('data-play="1"'), 'the hash source has a play handler');
+  assert.ok(!html.includes('source disabled') && !html.includes(P2P));
+  assert.match(html, /class="panel source engine"/);
+});
+
+test('a malformed hash stays disabled even with the engine', () => {
+  const o = { ...outcome, views: outcome.views.map((v, i) => (i === 1 ? { ...v, engine: false, disabled_reason: 'Source sans adresse lisible' } : v)) };
+  const html = renderSources(o, { engine: true });
+  assert.ok(!html.includes('data-play="1"') && html.includes('Source sans adresse lisible'));
 });
 
 test('an unsupported source is still listed when filters hide others, and show-all restores everything', () => {

@@ -3,7 +3,7 @@
 ## Ce qui tourne
 `.github/workflows/immersion-e2e.yml` (sur chaque PR touchant `immersion/`) :
 1. `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` ;
-2. `node --test frontend/tests/sources.test.mjs` (rendu des sources, dont les `infoHash` grisées) ;
+2. `node --test frontend/tests/sources.test.mjs` (rendu des sources, dont les `infoHash` grisées sur le web et actives sur le desktop) ;
 3. build du binaire Tauri (`--features custom-protocol`) ;
 4. **E2E Linux** : `scripts/run_e2e_ci.sh` sous `xvfb`.
 

@@ -137,8 +137,13 @@ pub fn apply(gate: &FeatureGate, streams: Vec<Stream>, requested: &StreamFilter)
     FilterOutcome { all, meta, views, shown, locked }
 }
 
-/// Shown on a source the player cannot open in this version.
-pub const UNSUPPORTED_P2P_LABEL: &str = "Source P2P — non supportée dans cette version";
+/// Shown on a hash source in a build that has no local streaming engine (the web build).
+pub const UNSUPPORTED_P2P_LABEL: &str = "Source lisible uniquement dans l'application de bureau";
+
+/// `infoHash` as the protocol defines it: 40 hexadecimal characters.
+fn is_info_hash(h: &str) -> bool {
+    h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit())
+}
 
 /// What the UI draws for one source. A source that cannot be played is **never hidden and never
 /// silent**: it is listed, disabled, with an explicit reason.
@@ -149,14 +154,18 @@ pub struct SourceView {
     pub playable: bool,
     /// Present exactly when `playable` is false.
     pub disabled_reason: Option<String>,
+    /// The source has no URL but a valid `infoHash` + optional `fileIdx`: a host that has the local streaming engine
+    /// (the desktop application) can open it, the others show `disabled_reason`. Always false when `playable`.
+    pub engine: bool,
 }
 
 pub fn source_view(s: &Stream) -> SourceView {
     let label = [s.name.as_deref(), s.title.as_deref()].iter().flatten().copied().collect::<Vec<_>>().join(" — ");
     let playable = s.is_playable();
+    let engine = !playable && s.info_hash.as_deref().is_some_and(is_info_hash);
     let disabled_reason = if playable {
         None
-    } else if s.info_hash.is_some() {
+    } else if engine {
         Some(UNSUPPORTED_P2P_LABEL.to_string())
     } else {
         Some("Source sans adresse lisible".to_string())
@@ -166,5 +175,6 @@ pub fn source_view(s: &Stream) -> SourceView {
         addon_id: s.addon_id.clone().unwrap_or_default(),
         playable,
         disabled_reason,
+        engine,
     }
 }

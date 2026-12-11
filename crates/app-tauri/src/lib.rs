@@ -19,6 +19,9 @@ pub fn license_public_key() -> [u8; 32] {
 
 pub struct Shared {
     pub state: Arc<AppState>,
+    /// The local streaming engine. Created by the first `play_torrent` call, i.e. by the user opening a hash source:
+    /// nothing is started (no DHT, no socket) before that.
+    pub torrents: tokio::sync::OnceCell<immersion_torrent::TorrentSession>,
 }
 
 /// [`immersion_platform::EventSink`] over Tauri's `emit`: the only place `core` events meet Tauri.
@@ -58,7 +61,7 @@ pub fn run() {
             for f in tauri::async_runtime::block_on(commands::saved_folders(&state)) {
                 let _ = app.asset_protocol_scope().allow_directory(f, true);
             }
-            app.manage(Shared { state: Arc::new(state) });
+            app.manage(Shared { state: Arc::new(state), torrents: tokio::sync::OnceCell::new() });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -67,6 +70,7 @@ pub fn run() {
             commands::dictionary_import,
             commands::update_check,
             commands::update_install,
+            commands::play_torrent,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

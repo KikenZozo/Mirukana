@@ -6,23 +6,24 @@ const meta = (m) => [m.resolution ? `${m.resolution}p` : null, m.codec ? m.codec
 
 /**
  * `outcome` = { all, meta, views, shown, locked } as returned by `anime_streams`.
+ * `engine` = this host can open a source that only has a hash (`view.engine`): true in the desktop application.
  * A source that cannot be played is NEVER dropped and NEVER silent: it is drawn disabled, with
  * its reason, and carries no `data-play` attribute so a click cannot do "nothing".
  */
-export function renderSources(outcome, { showAll = false } = {}) {
+export function renderSources(outcome, { showAll = false, engine = false } = {}) {
   const idx = showAll ? outcome.all.map((_, i) => i) : outcome.shown;
   const hidden = outcome.all.length - outcome.shown.length;
   const rows = idx.map((i) => {
     const v = outcome.views[i];
     const m = outcome.meta[i] || {};
     const info = meta(m);
-    if (!v.playable) {
+    if (!v.playable && !(engine && v.engine)) {
       return `<div class="panel source disabled" aria-disabled="true" data-index="${i}">
         <button disabled title="${esc(v.disabled_reason)}">▶ Lire</button>
         <span class="dim">${esc(v.label)}</span><span class="pill">${esc(v.addon_id)}</span>
         <div class="dim reason">${esc(v.disabled_reason)}</div></div>`;
     }
-    return `<div class="panel source" data-index="${i}"><button data-play="${i}">▶ Lire</button>
+    return `<div class="panel source${v.playable ? '' : ' engine'}" data-index="${i}"><button data-play="${i}">▶ Lire</button>
       ${esc(v.label)}${info ? ` <span class="dim">(${esc(info)})</span>` : ''}<span class="pill">${esc(v.addon_id)}</span></div>`;
   }).join('');
   const toggle = hidden > 0 || showAll

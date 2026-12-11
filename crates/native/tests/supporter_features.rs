@@ -243,6 +243,11 @@ async fn info_hash_sources_are_listed_disabled_and_explained() {
     assert_eq!(out.views.len(), 5, "never dropped");
     let p2p = out.views.iter().find(|v| !v.playable).expect("the P2P source is listed");
     assert_eq!(p2p.disabled_reason.as_deref(), Some(UNSUPPORTED_P2P_LABEL));
+    assert!(p2p.engine, "a hash source is flagged so that the desktop host can open it with its local engine");
+    assert!(out.views.iter().filter(|v| v.playable).all(|v| !v.engine));
+    let bad_hash = Stream { info_hash: Some("not-a-hash".into()), ..Default::default() };
+    let v = source_view(&bad_hash);
+    assert!(!v.playable && !v.engine && v.disabled_reason.is_some(), "a malformed hash is never offered to the engine");
     assert!(out.views.iter().filter(|v| v.playable).all(|v| v.disabled_reason.is_none()));
     let nameless = source_view(&Stream::default());
     assert!(!nameless.playable && nameless.disabled_reason.is_some() && !nameless.label.is_empty());

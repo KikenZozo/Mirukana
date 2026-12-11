@@ -1,4 +1,4 @@
-import { call, mediaSrc } from './api.js';
+import { call, mediaSrc, inTauri } from './api.js';
 import { renderSources } from './sources.js';
 
 const $view = document.getElementById('view');
@@ -105,7 +105,7 @@ async function detail(m) {
         }
         const o = r.outcome;
         box.innerHTML = filterPanel(filter, o.locked) + (r.partial ? `<p class="err">${r.failures.length} addon(s) n’ont pas répondu — résultats partiels.</p>` : '') +
-          renderSources(o, { showAll });
+          renderSources(o, { showAll, engine: inTauri });
         wireLocked();
         box.querySelectorAll('[data-f]').forEach((el) => (el.onchange = () => {
           const k = el.dataset.f;
@@ -114,11 +114,29 @@ async function detail(m) {
           load();
         }));
         const t = document.getElementById('toggle-all'); if (t) t.onclick = () => { showAll = !showAll; load(); };
-        box.querySelectorAll('[data-play]').forEach((b) => b.addEventListener('click', () => player(o.all[+b.dataset.play].url, subs.items || [], m)));
+        box.querySelectorAll('[data-play]').forEach((b) => b.addEventListener('click', () => openSource(o.all[+b.dataset.play], b, subs.items || [], m)));
       } catch (e) { box.innerHTML = `<p class="err">${esc(e)}</p>`; }
     };
     load();
   };
+}
+
+/** A direct source opens at once. A source that only has a hash is opened by the desktop application's local engine,
+ * which answers with the address of a local stream; finding the source can take a while, so the row says so and
+ * a failure stays visible on the row (never a click that silently does nothing). */
+async function openSource(s, btn, subs, m) {
+  let url = s.url;
+  if (!url) {
+    const label = btn.textContent;
+    btn.disabled = true; btn.textContent = 'Connexion…';
+    const note = btn.closest('.source').appendChild(document.createElement('div'));
+    note.className = 'dim reason'; note.textContent = 'Recherche de la source, cela peut prendre jusqu’à une minute…';
+    try { url = (await call('play_torrent', { infoHash: s.infoHash, fileIdx: s.fileIdx ?? null })).url; }
+    catch (e) { note.className = 'err reason'; note.textContent = String(e); return; }
+    finally { btn.disabled = false; btn.textContent = label; }
+    note.remove();
+  }
+  player(url, subs, m);
 }
 
 function filterPanel(f, locked) {

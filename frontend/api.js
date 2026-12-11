@@ -5,7 +5,7 @@ export const inTauri = !!tauri;
 export const mediaSrc = (p) => (tauri ? tauri.core.convertFileSrc(p) : p);
 
 const MOCK_STATE = { addons: [], license: { state: 'none' }, locked: true };
-const P2P = 'Source P2P \u2014 non supportée dans cette version';
+const P2P = "Source lisible uniquement dans l'application de bureau";
 const NOTICE = { fr: 'Vous soutenez l’application et son développement. Vous n’achetez pas de contenu.' };
 const MOCK_PAGE = { stale: false, items: [{ id: 1, title_romaji: 'Demo anime', title_native: 'デモ', title_english: 'Demo', cover_url: '', description: 'Mock.', year: 2024, format: 'TV', episodes: 12, jlpt: { level: 'N3' }, genres: [], tags: [] }] };
 const mock = {
@@ -30,13 +30,13 @@ const mock = {
     all: [{}, {}, {}], shown: [0, 1, 2], locked: false,
     meta: [{ resolution: 1080, codec: 'h265' }, { resolution: 720 }, { resolution: 2160 }],
     views: [{ label: '1080p HEVC', addon_id: 'com.example.mock', playable: true }, { label: '720p', addon_id: 'com.example.mock', playable: true },
-      { label: '2160p HEVC', addon_id: 'com.example.mock', playable: false, disabled_reason: P2P }] } }),
+      { label: '2160p HEVC', addon_id: 'com.example.mock', playable: false, engine: true, disabled_reason: P2P }] } }),
   anime_subtitles: () => ({ items: [] }),
 };
 
 // Commands that need a native dialog / file system stay separate Tauri commands; every other command goes through the
 // single `invoke(command, json)` of the command layer (`immersion-commands`), which the web build exposes too.
-const NATIVE_ONLY = new Set(['library_choose_folder', 'dictionary_import', 'update_check', 'update_install']);
+const NATIVE_ONLY = new Set(['library_choose_folder', 'dictionary_import', 'update_check', 'update_install', 'play_torrent']);
 
 export async function call(cmd, args = {}) {
   if (globalThis.immersionInvoke && !NATIVE_ONLY.has(cmd)) return JSON.parse(await globalThis.immersionInvoke(cmd, JSON.stringify(args))); // web (WASM)

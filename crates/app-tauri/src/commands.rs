@@ -83,3 +83,43 @@ pub async fn update_install(app: AppHandle) -> Res {
     update.download_and_install(|_, _| {}, || {}).await.map_err(e)?;
     Ok(json!({ "installed": true, "version": update.version, "restart_needed": true }).to_string())
 }
+
+// ---------- hash sources (explicit user action: the user clicked a source) ----------
+
+/// What the user is told when a hash source cannot be opened (French, like the rest of the UI; the technical cause goes to stderr).
+fn source_error(err: &immersion_torrent::TorrentError) -> String {
+    use immersion_torrent::TorrentError as E;
+    match err {
+        E::InvalidInfoHash => "Adresse de source invalide.".into(),
+        E::MetadataTimeout => "Aucune réponse pour cette source (personne ne la partage en ce moment). Essayez-en une autre.".into(),
+        E::InvalidFile(_) | E::EmptyTorrent | E::NotFound => "Cette source ne contient pas le fichier demandé.".into(),
+        E::Librqbit(_) => "Cette source n’a pas pu être ouverte.".into(),
+    }
+}
+
+/// Opens a source that only has an `infoHash` (+ optional `fileIdx`) with the local streaming engine and answers
+/// `{"url": "http://127.0.0.1:<port>/…"}`: the player reads that address directly, no video byte goes through the IPC.
+/// Without `fileIdx` the largest file of the source is played. The engine starts on the first call, never before.
+#[tauri::command]
+pub async fn play_torrent(app: AppHandle, s: State<'_, Shared>, info_hash: String, file_idx: Option<usize>) -> Res {
+    use immersion_torrent::{magnet_uri, TorrentError, TorrentSession};
+    let fail = |err: TorrentError| {
+        eprintln!("play_torrent: {err}");
+        source_error(&err)
+    };
+    let magnet = magnet_uri(&info_hash).map_err(fail)?;
+    let engine = s
+        .torrents
+        .get_or_try_init(|| async {
+            let dir = app.path().app_cache_dir().map_err(e)?.join("sources");
+            std::fs::create_dir_all(&dir).map_err(e)?;
+            TorrentSession::new(dir).await.map_err(|x| {
+                eprintln!("play_torrent: {x}");
+                source_error(&x)
+            })
+        })
+        .await?;
+    let hash = engine.add_magnet(&magnet).await.map_err(fail)?;
+    let url = engine.get_stream_url(&hash, file_idx).await.map_err(fail)?;
+    Ok(json!({ "url": url }).to_string())
+}
