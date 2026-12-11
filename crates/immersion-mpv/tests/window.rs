@@ -32,7 +32,7 @@ fn opens_a_native_window_with_the_requested_title_and_plays_in_it() {
     // the clock moves: the picture is really being decoded and presented
     let mut times = Vec::new();
     let end = Instant::now() + Duration::from_secs(15);
-    while Instant::now() < end && times.last().map_or(true, |t: &f64| *t < 0.5) {
+    while Instant::now() < end && times.last().is_none_or(|t: &f64| *t < 0.5) {
         if let Ok(Event::Property { name, value: Some(v) }) = rx.recv_timeout(Duration::from_millis(200)) {
             if name == "time-pos" {
                 times.push(v.parse().unwrap_or(0.0));
