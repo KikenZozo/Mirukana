@@ -70,3 +70,11 @@ test('a source with zero seeders is shown and warned about, not hidden', () => {
   const html = renderSources(o, { engine: true });
   assert.ok(html.includes('0 seeder') && html.includes('data-play="0"') && html.includes('risque de ne pas démarrer'));
 });
+
+test('raw releases are marked as usable for Japanese subtitles, hard-subbed ones are warned about', () => {
+  const o = { ...outcome, meta: [{ resolution: 1080, subs: 'raw' }, { resolution: 1080, subs: 'hard' }, { resolution: 1080 }] };
+  const html = renderSources(o, { engine: true });
+  assert.equal((html.match(/sans sous-titres incrustés/g) || []).length, 1);
+  assert.equal((html.match(/>sous-titres incrustés</g) || []).length, 1);
+  assert.match(html, /Sous-titres en ligne/);
+});

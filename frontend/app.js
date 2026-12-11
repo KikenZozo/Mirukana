@@ -317,7 +317,7 @@ function player(src, subs, meta, local = {}) {
       <button id="file">Sous-titres locaux…</button><input id="localsub" type="file" accept=".srt,.vtt,.ass" hidden>
       ${meta?.id ? '<button id="subonline">Sous-titres en ligne…</button>' : ''}
       <button id="trt" aria-pressed="false">Traduction : off</button><button id="trs" title="Réglages de la traduction">⚙</button>
-    </div><div id="subpanel" class="panel" hidden></div><div id="trset" class="panel" hidden></div><div id="trconsent" class="panel" hidden></div><div id="dict" class="panel" hidden></div>`;
+    </div><div id="jphint" class="panel hint" hidden></div><div id="subpanel" class="panel" hidden></div><div id="trset" class="panel" hidden></div><div id="trconsent" class="panel" hidden></div><div id="dict" class="panel" hidden></div>`;
   const v = mpvMode ? createMpvPlayer({ listen: listenMpv, call: (action, args) => (action === 'close' ? call('mpv_close') : call('mpv_control', { action, args })) }) : document.getElementById('v');
   const box = document.getElementById('subs'), dict = document.getElementById('dict');
   document.getElementById('back').onclick = () => { v.pause(); flush(true); if (mpvMode) v.close(); mpvOpen = false; releaseStream(); (meta ? discover : library)(); };
@@ -480,8 +480,19 @@ function player(src, subs, meta, local = {}) {
     } catch (e) { panel.innerHTML = `<span class="err">${esc(e)}</span>`; }
   };
 
+  // No Japanese subtitles with this video: say so, and offer the way to get some (nothing is searched until the button is pressed).
+  const jpHint = () => {
+    const h = document.getElementById('jphint'); if (!h) return;
+    h.hidden = false;
+    h.innerHTML = `<strong>Pas de sous-titres japonais avec cette vidéo.</strong>
+      <span class="dim">${meta?.id ? 'Cherche-les en ligne (Jimaku, miroir ajatt) : ils s’ajoutent à la vidéo, cliquables.' : 'Ajoute un fichier .srt / .ass avec « Sous-titres locaux… ».'}
+      Les versions « sans sous-titres incrustés » de la liste des sources s’y prêtent le mieux.</span>
+      ${meta?.id ? '<div class="row" style="margin-top:8px"><button id="jphintgo">Chercher des sous-titres japonais</button></div>' : ''}`;
+    const go = document.getElementById('jphintgo'); if (go) go.onclick = () => { h.hidden = true; subBtn.click(); };
+  };
   if (mpvMode) {
     // The tracks (embedded and external) are mpv's; the selectors reflect them and send choices back.
+    setTimeout(() => { if (mpvOpen && !v.state.tracks.sub.some((x) => isJapanese(x.lang))) jpHint(); }, 4000);
     const js = document.getElementById('js'), os = document.getElementById('os');
     const urlJp = jp, urlOther = other;
     const fill = () => {
@@ -522,7 +533,7 @@ function player(src, subs, meta, local = {}) {
     v.addEventListener('closed', () => { mpvOpen = false; document.getElementById('mpverr').textContent = 'Fenêtre mpv fermée.'; });
     return;
   }
-  if (jp.length) { document.getElementById('js').value = '0'; load(); }   // Japanese subtitles on from the start
+  if (jp.length) { document.getElementById('js').value = '0'; load(); } else jpHint();   // Japanese subtitles on from the start
   v.play().catch(() => {});
 }
 

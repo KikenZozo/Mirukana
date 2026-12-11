@@ -12,6 +12,7 @@ members = [
     "crates/licensing",
   "crates/immersion-torrent",
   "crates/immersion-mpv",
+  "addons/nyaa",
 ]
 
 [workspace.package]

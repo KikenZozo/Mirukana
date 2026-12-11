@@ -52,6 +52,33 @@ pub struct StreamMeta {
     pub published: Option<i64>,
     pub sub_langs: Vec<String>,
     pub playable: bool,
+    /// What the release says about its subtitles, read from the title: see [`SubsKind`].
+    pub subs: Option<SubsKind>,
+}
+
+/// What a release's name says about subtitles. For immersion the useful one is `Raw`: the picture has no burned-in text,
+/// so Japanese subtitles (found on the subtitle sources, or in the file) are the only ones on screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SubsKind {
+    /// "Raw" release: no subtitles drawn into the picture.
+    Raw,
+    /// Subtitles drawn into the picture (hard-subbed): they cannot be removed and Japanese ones cannot be added.
+    Hard,
+}
+
+/// Reads the release name. Conservative: `None` when nothing in the name says either way.
+pub fn subs_kind(text: &str) -> Option<SubsKind> {
+    let t = text.to_lowercase();
+    let words: Vec<&str> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let has = |w: &str| words.contains(&w);
+    if has("hardsub") || has("hardsubbed") || has("hardsubs") || t.contains("hard sub") || t.contains("hard-sub") || t.contains("hardcoded") || t.contains("hard coded") {
+        return Some(SubsKind::Hard);
+    }
+    if has("raw") || has("raws") || t.contains("no sub") || t.contains("nosub") || t.contains("raw-") {
+        return Some(SubsKind::Raw);
+    }
+    None
 }
 
 /// Number of seeders written in a free-text title: `👤 12`, `Seeders: 12`, `12 seeds`, `S:12`.
@@ -152,6 +179,7 @@ pub fn describe(s: &Stream) -> StreamMeta {
         published: s.published,
         sub_langs: s.sub_langs.iter().map(|l| norm_lang(l)).collect(),
         playable: s.is_playable(),
+        subs: subs_kind(&raw),
     }
 }
 
@@ -181,6 +209,14 @@ pub fn apply(gate: &FeatureGate, streams: Vec<Stream>, requested: &StreamFilter)
         SortKey::Size => b.1.size.cmp(&a.1.size),
         SortKey::Date => b.1.published.cmp(&a.1.published),
         SortKey::Seeders => b.1.seeders.cmp(&a.1.seeders).then(b.1.resolution.cmp(&a.1.resolution)),
+    });
+
+    // This is an immersion application: releases without burned-in subtitles come first, whatever the sort (stable: the
+    // chosen order is kept inside each group). Nothing is hidden.
+    pairs.sort_by_key(|(_, m)| match m.subs {
+        Some(SubsKind::Raw) => 0,
+        Some(SubsKind::Hard) => 2,
+        None => 1,
     });
 
     let want_lang = filter.sub_lang.as_deref().map(norm_lang);
@@ -245,6 +281,31 @@ pub fn source_view(s: &Stream) -> SourceView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_and_hardsub_releases_are_recognised_from_the_name() {
+        assert_eq!(subs_kind("[Raws] Show - 05 [1080p]"), Some(SubsKind::Raw));
+        assert_eq!(subs_kind("Show S01E05 1080p WEB-DL RAW"), Some(SubsKind::Raw));
+        assert_eq!(subs_kind("[Group] Show - 05 (BD 1080p) [NoSub]"), Some(SubsKind::Raw));
+        assert_eq!(subs_kind("[Group] Show - 05 [1080p][HardSub]"), Some(SubsKind::Hard));
+        assert_eq!(subs_kind("Show 05 hard sub English"), Some(SubsKind::Hard));
+        // not fooled by words that merely contain the letters, and silent when the name says nothing
+        assert_eq!(subs_kind("Drawn Together 05 [1080p]"), None);
+        assert_eq!(subs_kind("[Erai-raws] Show - 05 [1080p][Multiple Subtitle]"), Some(SubsKind::Raw));
+        assert_eq!(subs_kind("[Group] Show - 05 [1080p]"), None);
+        // hard wins when both appear ("raw" in a group name next to a hard-sub tag)
+        assert_eq!(subs_kind("[Raw Group] Show 05 HardSub"), Some(SubsKind::Hard));
+    }
+
+    #[test]
+    fn raw_releases_come_first_and_nothing_is_hidden() {
+        let s = |t: &str, seeders: u32| Stream { title: Some(format!("{t} 1080p")), info_hash: Some("a".repeat(40)), seeders: Some(seeders), ..Default::default() };
+        let gate = FeatureGate::new(licensing::LicenseStatus::None);
+        let out = apply(&gate, vec![s("Show 05 HardSub", 900), s("Show 05", 500), s("[Raws] Show 05", 3)], &StreamFilter::default());
+        let order: Vec<_> = out.all.iter().map(|x| x.title.clone().unwrap()).collect();
+        assert_eq!(order, ["[Raws] Show 05 1080p", "Show 05 1080p", "Show 05 HardSub 1080p"]);
+        assert_eq!(out.shown.len(), 3);
+    }
 
     #[test]
     fn seeders_are_read_from_titles() {

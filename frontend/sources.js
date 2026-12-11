@@ -5,6 +5,13 @@ const meta = (m) => [m.resolution ? `${m.resolution}p` : null, m.codec ? m.codec
   m.size ? `${(m.size / 1e9).toFixed(1)} Go` : null,
   Number.isInteger(m.seeders) ? `${m.seeders} seeder${m.seeders > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ');
 
+/** What the release name says about burned-in subtitles. Raw = the Japanese ones (from the subtitle sources) are the only text on screen. */
+const subsPill = (m) => m.subs === 'raw'
+  ? '<span class="pill good" title="Aucun sous-titre incrusté dans l’image : tu peux ajouter les sous-titres japonais (bouton « Sous-titres en ligne… » dans le lecteur).">sans sous-titres incrustés</span>'
+  : m.subs === 'hard'
+    ? '<span class="pill warn" title="Des sous-titres sont dessinés dans l’image : on ne peut ni les retirer ni ajouter des sous-titres japonais lisibles.">sous-titres incrustés</span>'
+    : '';
+
 /** A source nobody shares cannot start: say so instead of leaving a button that waits a minute for nothing. */
 const dead = (m) => m.seeders === 0;
 
@@ -28,7 +35,7 @@ export function renderSources(outcome, { showAll = false, engine = false } = {})
         <div class="dim reason">${esc(v.disabled_reason)}</div></div>`;
     }
     return `<div class="panel source${v.playable ? '' : ' engine'}${dead(m) ? ' nobody' : ''}" data-index="${i}"><button data-play="${i}">▶ Lire</button>
-      ${esc(v.label)}${info ? ` <span class="dim">(${esc(info)})</span>` : ''}<span class="pill">${esc(v.addon_id)}</span>
+      ${esc(v.label)}${info ? ` <span class="dim">(${esc(info)})</span>` : ''}${subsPill(m)}<span class="pill">${esc(v.addon_id)}</span>
       ${dead(m) && !v.playable ? '<div class="dim reason">Aucun seeder annoncé : cette source risque de ne pas démarrer.</div>' : ''}</div>`;
   }).join('');
   const toggle = hidden > 0 || showAll

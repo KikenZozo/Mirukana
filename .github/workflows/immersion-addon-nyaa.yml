@@ -1,0 +1,34 @@
+name: Immersion — addon Nyaa (standalone program)
+
+# The addon is a separate program the user runs and adds by URL. It is never bundled with the application's installers.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["immersion-addon-nyaa-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            file: nyaa-addon
+          - os: windows-latest
+            file: nyaa-addon.exe
+          - os: macos-latest
+            file: nyaa-addon
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p nyaa-addon
+      - run: cargo build --release -p nyaa-addon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nyaa-addon-${{ matrix.os }}
+          path: target/release/${{ matrix.file }}

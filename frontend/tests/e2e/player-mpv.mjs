@@ -141,6 +141,19 @@ async function session(mpvAvailable) {
   ok(errors.length === 0, 'no page error: ' + errors.join(' | '));
   await page.close();
 }
+// ---- a video without Japanese subtitles: the page says so and offers the search, which only runs when asked
+{
+  const { page, calls } = await session(true);
+  await page.click('[data-play]'); await page.waitForSelector('#mpvinfo');
+  await page.evaluate(() => __emit({ event: 'property', name: 'track-list', value: JSON.stringify([{ id: 1, type: 'sub', lang: 'eng', codec: 'subrip', selected: true }]) }));
+  await page.waitForSelector('#jphint:not([hidden])', { timeout: 8000 });
+  ok((await page.textContent('#jphint')).includes('Pas de sous-titres japonais'), 'the hint says there is no Japanese subtitle');
+  ok((await calls('subtitle_sources_search')).length === 0, 'nothing is searched before the button is pressed');
+  await page.click('#jphintgo');
+  await page.waitForSelector('#subpanel .subresult, #subpanel [data-use]', { timeout: 5000 });
+  ok((await calls('subtitle_sources_search')).length === 1, 'the button runs the search');
+  await page.close();
+}
 // ---- settings: the Jimaku key
 {
   const { page } = await session(true);
