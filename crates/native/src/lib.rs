@@ -7,6 +7,7 @@
 //! * [`subtitles_local`]: subtitle files next to a local video; [`resync`]: shifting subtitles to the audio (ffmpeg, no network).
 
 pub mod dictionary_files;
+pub mod frames;
 pub mod resync;
 mod scan;
 pub mod subtitles_local;

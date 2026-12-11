@@ -104,7 +104,7 @@ svg.chart rect { fill:var(--acc); } svg.chart text { fill:var(--dim); font-size:
 .stage.idle .controls, .stage.idle .topbar { opacity:0; } .stage.idle { cursor:none; }
 
 /* the subtitle line is part of the picture: big, outlined, each character is a button for the dictionary */
-#subs { position:absolute; left:50%; transform:translateX(-50%); bottom:96px; width:min(1100px,92%); text-align:center; z-index:3; pointer-events:none; transition:bottom .25s; }
+#subs { position:absolute; left:50%; transform:translateX(-50%); bottom:calc(var(--controls-h, 82px) + 14px); width:min(1100px,92%); text-align:center; z-index:3; pointer-events:none; transition:bottom .25s; }
 .stage.idle #subs { bottom:34px; }
 #subs .jp { display:inline-block; pointer-events:auto; font-size:clamp(22px,2.7vw,40px); line-height:1.35; font-weight:600; cursor:pointer; padding:2px 10px; border-radius:10px;
   color:#fff; text-shadow:0 0 3px #000,0 0 8px #000,0 2px 14px #000; background:rgba(0,0,0,.28); }
@@ -195,3 +195,7 @@ body:not(:has(.theatre)) #dict { position:fixed; right:20px; bottom:20px; top:au
 .tline .tx { font-size:15px; line-height:1.4; } .tline .t2 { display:block; font-size:12px; color:var(--dim); margin-top:2px; }
 .tempty { padding:10px; }
 @media (max-width:1100px) { .theatre { flex-direction:column; } .transcript { width:auto; max-height:260px; min-height:0; border-left:0; border-top:1px solid var(--line2); } }
+
+/* embedded libmpv player: the picture is an <img> fed with JPEG frames */
+.stage .vframe { display:block; width:100%; height:calc(100vh - 150px); min-height:340px; max-height:82vh; background:#000; object-fit:contain; }
+.stage:fullscreen .vframe { height:100vh; max-height:100vh; }

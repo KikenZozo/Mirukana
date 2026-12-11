@@ -6,6 +6,8 @@
 //! bytes (`Vec<u8>`): video is read by the webview through the asset protocol or the addon's own URL.
 //! The `ipc_audit` test in `immersion-core` enforces this on this very file.
 
+use std::sync::Arc;
+
 use immersion_native::{dictionary_files, resync, scan_videos, subtitles_local, AppState};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
@@ -242,21 +244,28 @@ fn mpv_payload(ev: MpvEvent) -> Value {
     }
 }
 
-/// Opens `source` (a file path or an http(s) address) in a new mpv window, closing the previous one.
+/// Opens `source` (a file path or an http(s) address) in a new mpv window, closing the previous one. With `embedded: {width, height}` there
+/// is **no window**: the picture is rendered to memory and served to the page as JPEG (`{ ok, frame_url }`), so that the page can draw
+/// its clickable subtitles, dictionary and controls over it, for any codec libmpv can decode (HEVC, 10-bit…).
 #[tauri::command]
-pub async fn mpv_open(app: AppHandle, s: State<'_, Shared>, source: String, title: Option<String>) -> Res {
+pub async fn mpv_open(app: AppHandle, s: State<'_, Shared>, source: String, title: Option<String>, embedded: Option<Value>) -> Res {
     use tauri::Emitter;
     if mpv_disabled() {
         return Err("Le lecteur mpv est désactivé.".into());
     }
     let source = playable_source(&source)?;
     let old = s.mpv.lock().unwrap().take();
+    let old_frames = s.frames.lock().unwrap().take();
     let handle = app.clone();
     let throttle = std::sync::Arc::new(TimeThrottle(std::sync::Mutex::new(-1.0)));
-    let opts = MpvOptions { headless: false, title: title.map(|t| t.chars().take(200).collect()), extra: vec![] };
-    let mpv = tokio::task::spawn_blocking(move || -> Result<Mpv, String> {
+    let size = embedded.as_ref().map(|e| (e["width"].as_u64().unwrap_or(1280).clamp(64, 4096) as u32, e["height"].as_u64().unwrap_or(720).clamp(64, 4096) as u32));
+    let opts = MpvOptions { headless: false, embedded: size.is_some(), title: title.map(|t| t.chars().take(200).collect()), ..Default::default() };
+    let (mpv, server) = tokio::task::spawn_blocking(move || -> Result<(Arc<Mpv>, Option<Arc<immersion_native::frames::FrameServer>>), String> {
         if let Some(old) = old {
             old.close(); // the previous player is gone before the next one opens
+        }
+        if let Some(f) = old_frames {
+            f.stop();
         }
         let mpv = Mpv::start(&opts, move |ev| {
             if let MpvEvent::Property { name, value } = &ev {
@@ -270,16 +279,38 @@ pub async fn mpv_open(app: AppHandle, s: State<'_, Shared>, source: String, titl
             eprintln!("mpv_open: {x}");
             "Le lecteur mpv n’a pas pu démarrer.".to_string()
         })?;
+        let mpv = Arc::new(mpv);
+        let mut server = None;
+        if let Some((w, h)) = size {
+            // the server asks the player for the current picture whenever a page connects (a paused video sends none by itself)
+            let again = Arc::downgrade(&mpv);
+            let srv = Arc::new(immersion_native::frames::FrameServer::start(move || {
+                if let Some(m) = again.upgrade() {
+                    m.resend();
+                }
+            }).map_err(|x| {
+                eprintln!("mpv_open: frame server: {x}");
+                "Le lecteur n’a pas pu démarrer.".to_string()
+            })?);
+            let push = srv.clone();
+            mpv.start_frames(w, h, move |f| push.push(f.width, f.height, f.rgb0)).map_err(|x| {
+                eprintln!("mpv_open: frames: {x}");
+                "Le rendu de l’image n’est pas pris en charge par cette version de libmpv.".to_string()
+            })?;
+            server = Some(srv);
+        }
         mpv.command(&["loadfile", &source]).map_err(|x| {
             eprintln!("mpv_open: {x}");
             "Cette vidéo n’a pas pu être ouverte.".to_string()
         })?;
-        Ok(mpv)
+        Ok((mpv, server))
     })
     .await
     .map_err(e)??;
-    *s.mpv.lock().unwrap() = Some(std::sync::Arc::new(mpv));
-    Ok(json!({ "ok": true }).to_string())
+    let frame_url = server.as_ref().map(|f| f.url());
+    *s.frames.lock().unwrap() = server;
+    *s.mpv.lock().unwrap() = Some(mpv);
+    Ok(json!({ "ok": true, "frame_url": frame_url }).to_string())
 }
 
 fn current_mpv(s: &Shared) -> Result<std::sync::Arc<Mpv>, String> {
@@ -343,6 +374,21 @@ pub async fn mpv_control(app: AppHandle, s: State<'_, Shared>, action: String, a
             }
             set("sub-delay", &secs.to_string())?;
         }
+        // the page's picture area changed (embedded player): render at that size
+        "resize" => {
+            let (w, h) = (number(&args, "width")?, number(&args, "height")?);
+            if !(64.0..=4096.0).contains(&w) || !(64.0..=4096.0).contains(&h) {
+                return Err("Taille d’image hors limites.".into());
+            }
+            mpv.resize(w as u32, h as u32);
+        }
+        "volume" => {
+            let v = number(&args, "value")?;
+            if !(0.0..=130.0).contains(&v) {
+                return Err("Volume hors limites (0 à 130).".into());
+            }
+            set("volume", &v.to_string())?;
+        }
         "subtitle_visible" => set("sub-visibility", if args["value"].as_bool().unwrap_or(true) { "yes" } else { "no" })?,
         "subtitle_add" => {
             let format = args["format"].as_str().filter(|f| matches!(*f, "srt" | "ass" | "ssa" | "vtt")).ok_or("format de sous-titres non pris en charge")?;
@@ -391,6 +437,9 @@ fn ass_overlay(text: &str) -> String {
 #[tauri::command]
 pub async fn mpv_close(app: AppHandle, s: State<'_, Shared>) -> Res {
     let old = s.mpv.lock().unwrap().take();
+    if let Some(f) = s.frames.lock().unwrap().take() {
+        f.stop();
+    }
     if let Some(old) = old {
         let _ = tokio::task::spawn_blocking(move || old.close()).await;
     }

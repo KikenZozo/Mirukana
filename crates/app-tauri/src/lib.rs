@@ -24,6 +24,8 @@ pub struct Shared {
     pub torrents: tokio::sync::OnceCell<immersion_torrent::TorrentSession>,
     /// The libmpv player, if one is open. Started by `mpv_open` (the user pressing play), never before.
     pub mpv: std::sync::Mutex<Option<std::sync::Arc<immersion_mpv::Mpv>>>,
+    /// The picture server of the embedded player (decoded frames as JPEG on 127.0.0.1), alive with the player.
+    pub frames: std::sync::Mutex<Option<Arc<immersion_native::frames::FrameServer>>>,
 }
 
 /// [`immersion_platform::EventSink`] over Tauri's `emit`: the only place `core` events meet Tauri.
@@ -92,7 +94,7 @@ pub fn run() {
                 immersion_mpv::add_search_dir(r.join("libmpv"));
                 immersion_mpv::add_search_dir(r.join("resources"));
             }
-            app.manage(Shared { state: Arc::new(state), torrents: tokio::sync::OnceCell::new(), mpv: std::sync::Mutex::new(None) });
+            app.manage(Shared { state: Arc::new(state), torrents: tokio::sync::OnceCell::new(), mpv: std::sync::Mutex::new(None), frames: std::sync::Mutex::new(None) });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

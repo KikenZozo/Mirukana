@@ -4,6 +4,15 @@
 
 ## Décisions (3 approches chacune, la plus simple retenue)
 
+### 0. Image des vidéos que la WebView ne décode pas (HEVC, 10 bits) *dans la fenêtre*
+| Approche | Pour | Contre |
+|---|---|---|
+| (a) libmpv rend en OpenGL dans une texture partagée avec la fenêtre (comme l'ancienne version egui) | fluide, GPU | impossible dans une WebView (pas de surface GL partagée) ; il faudrait une fenêtre fille native par plateforme |
+| (b) transcodage ffmpeg à la volée vers un format que la WebView lit | un seul lecteur | ffmpeg obligatoire, latence, CPU, licence |
+| (c) libmpv en rendu logiciel → JPEG sur `127.0.0.1` → `<img>` | portable, tout reste dans la fenêtre, sous-titres HTML cliquables, libmpv déjà embarqué | CPU, pas d'ASS stylé ; fluidité à mesurer sur Windows |
+
+**Retenu : (c)** — la fenêtre séparée mpv (sans sous-titres cliquables) a été rejetée à l'essai. Voir `docs/architecture.md` § « Lecteur libmpv intégré ».
+
 ### 1. Moteur de lecture
 | Approche | Pour | Contre |
 |---|---|---|
@@ -56,8 +65,9 @@
 - La resynchronisation ne corrige **pas** une coupure au milieu du film (publicité retirée) : un décalage + une dérive seulement. Elle refuse d'appliquer quand la correspondance n'est pas nette.
 - Elle exige `ffmpeg` dans le `PATH` (non embarqué) ; sans lui le message dit quoi faire et le décalage manuel reste disponible.
 - La détection de parole est une simple énergie dans la bande voix : fiable sur les dialogues, moins avec beaucoup de musique. **Testée sur signaux synthétiques et sur un conteneur encodé par ffmpeg, pas sur de l'audio d'anime réel.**
-- Resynchronisation disponible dans le lecteur de la fenêtre uniquement (en mpv : décalage manuel seulement).
-- Les pistes de sous-titres incrustées dans un MKV ne sont visibles que sous mpv.
+- Resynchronisation disponible dans le lecteur de la fenêtre et dans le lecteur libmpv intégré (cues de la page) ; avec la fenêtre mpv séparée : décalage manuel seulement.
+- Les pistes de sous-titres incrustées dans un MKV ne sont visibles que sous libmpv (intégré : réplique en cours seulement, pas de transcript).
+- Lecteur libmpv intégré : styles ASS non rendus (la page dessine le texte) ; fluidité d'un 1080p HEVC 10 bits en rendu logiciel + JPEG **non mesurée** ; non testé sous Windows/macOS/WebView2.
 
 ## Bloqué (actions humaines)
 

@@ -15,10 +15,13 @@ licensing = { workspace = true, features = ["native"] }
 serde_json.workspace = true
 serde = { version = "1", features = ["derive"] }
 walkdir.workspace = true
+jpeg-encoder = "0.7"
 rand.workspace = true
 rusqlite.workspace = true
 
 [dev-dependencies]
+immersion-mpv = { path = "../immersion-mpv" }
+jpeg-decoder = "0.3"
 tokio = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true
 rusqlite.workspace = true

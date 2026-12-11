@@ -7,8 +7,9 @@
 //! Why `dlopen`: no build-time dependency and no crash at start-up on a machine without libmpv: [`Mpv::available`] says so and the
 //! caller falls back to the browser's player.
 //!
-//! mpv draws in **its own native window** (no embedding in the webview: that is platform-specific and fragile). This crate does
-//! not touch the video; it sends commands and forwards property changes (`time-pos`, `pause`, `sub-text`, `track-list`…) as
+//! By default mpv draws in **its own native window**. With [`Options::embedded`] there is no window: mpv renders with the
+//! software render API into memory and [`Mpv::start_frames`] hands each frame (`rgb0`) to the caller, which shows it inside
+//! the application window. Either way this crate sends commands and forwards property changes (`time-pos`, `pause`, `sub-text`, `track-list`…) as
 //! [`Event`]s, delivered on a dedicated thread.
 
 use std::ffi::{c_char, c_double, c_int, c_void, CStr, CString};
@@ -54,6 +55,9 @@ pub struct Options {
     pub title: Option<String>,
     /// Extra `--name=value` options, applied before start-up. Names and values are not interpreted here.
     pub extra: Vec<(String, String)>,
+    /// No window of its own: the picture is rendered to memory (`vo=libmpv`, software renderer) and handed to
+    /// [`Mpv::start_frames`]. Sound and every other property work as usual.
+    pub embedded: bool,
 }
 
 // ---------------------------------------------------------------------------------------------------- raw API
@@ -99,6 +103,8 @@ struct Api {
     wait_event: unsafe extern "C" fn(Handle, c_double) -> *mut RawEvent,
     terminate_destroy: unsafe extern "C" fn(Handle),
     error_string: unsafe extern "C" fn(c_int) -> *const c_char,
+    // render API (software renderer): looked up lazily so that a libmpv without it still plays in its own window
+    render: Option<RenderApi>,
     // keeps the library mapped for as long as the function pointers above can be called
     _lib: Library,
 }
@@ -159,6 +165,7 @@ impl Api {
                 wait_event: sym!("mpv_wait_event"),
                 terminate_destroy: sym!("mpv_terminate_destroy"),
                 error_string: sym!("mpv_error_string"),
+                render: RenderApi::load(&lib),
                 _lib: lib,
             })
         }
@@ -168,6 +175,89 @@ impl Api {
         // SAFETY: mpv_error_string returns a static NUL-terminated string for any code.
         let s = unsafe { CStr::from_ptr((self.error_string)(code)) }.to_string_lossy().into_owned();
         MpvError::Mpv(s)
+    }
+}
+
+// ------------------------------------------------------------------------------------------ software render API
+
+type RenderCtx = *mut c_void;
+#[repr(C)]
+struct RenderParam {
+    kind: c_int,
+    data: *mut c_void,
+}
+const RP_API_TYPE: c_int = 1;
+const RP_SW_SIZE: c_int = 17;
+const RP_SW_FORMAT: c_int = 18;
+const RP_SW_STRIDE: c_int = 19;
+const RP_SW_POINTER: c_int = 20;
+const UPDATE_FRAME: u64 = 1;
+
+struct RenderApi {
+    create: unsafe extern "C" fn(*mut RenderCtx, Handle, *mut RenderParam) -> c_int,
+    set_update_callback: unsafe extern "C" fn(RenderCtx, Option<unsafe extern "C" fn(*mut c_void)>, *mut c_void),
+    update: unsafe extern "C" fn(RenderCtx) -> u64,
+    render: unsafe extern "C" fn(RenderCtx, *mut RenderParam) -> c_int,
+    free: unsafe extern "C" fn(RenderCtx),
+}
+
+impl RenderApi {
+    fn load(lib: &Library) -> Option<RenderApi> {
+        // SAFETY: signatures of `mpv/render.h`; a missing symbol simply means "no render API".
+        unsafe {
+            macro_rules! sym {
+                ($name:literal) => {
+                    *lib.get(concat!($name, "\0").as_bytes()).ok()?
+                };
+            }
+            Some(RenderApi {
+                create: sym!("mpv_render_context_create"),
+                set_update_callback: sym!("mpv_render_context_set_update_callback"),
+                update: sym!("mpv_render_context_update"),
+                render: sym!("mpv_render_context_render"),
+                free: sym!("mpv_render_context_free"),
+            })
+        }
+    }
+}
+
+/// A rendered picture: `width × height` pixels, 4 bytes each in the order R, G, B, unused (`rgb0`), rows `width * 4` bytes apart.
+pub struct Frame<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub rgb0: &'a [u8],
+}
+
+/// Wake-up shared with mpv's update callback: set when a new picture (or a size change) must be rendered.
+struct Wake {
+    flag: Mutex<bool>,
+    cv: std::sync::Condvar,
+    /// Render once more even if mpv has nothing new ([`Mpv::resend`]).
+    resend: AtomicBool,
+}
+
+unsafe extern "C" fn on_update(ctx: *mut c_void) {
+    // SAFETY: `ctx` is the `Arc<Wake>` leaked in `start_frames`, alive until the render context is freed.
+    let wake = unsafe { &*(ctx as *const Wake) };
+    *wake.flag.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    wake.cv.notify_one();
+}
+
+struct Renderer {
+    wake: Arc<Wake>,
+    stop: Arc<AtomicBool>,
+    size: Arc<(std::sync::atomic::AtomicU32, std::sync::atomic::AtomicU32)>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Renderer {
+    fn shut_down(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        *self.wake.flag.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.wake.cv.notify_all();
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
     }
 }
 
@@ -185,6 +275,7 @@ fn c(s: &str) -> Result<CString, MpvError> {
 }
 
 pub struct Mpv {
+    renderer: Mutex<Option<Renderer>>,
     core: Arc<Core>,
     closing: Arc<AtomicBool>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
@@ -229,6 +320,14 @@ impl Mpv {
             if opts.headless {
                 set("vo", "null")?;
                 set("ao", "null")?;
+            } else if opts.embedded {
+                // no window: the picture goes to memory. Hardware decoding in its "copy" form is allowed (frames come back to the CPU anyway).
+                set("vo", "libmpv")?;
+                set("hwdec", "auto-copy-safe")?;
+                set("osc", "no")?;
+                set("input-default-bindings", "no")?;
+                set("input-vo-keyboard", "no")?;
+                set("sub-visibility", "no")?;   // the page draws the subtitles (clickable); `sub-text` is still reported
             } else {
                 set("force-window", "yes")?;
             }
@@ -264,7 +363,114 @@ impl Mpv {
             let core = core.clone();
             std::thread::Builder::new().name("mpv-events".into()).spawn(move || event_loop(&core, &on_event)).map_err(|e| MpvError::Mpv(e.to_string()))?
         };
-        Ok(Mpv { core, closing, thread: Mutex::new(Some(thread)) })
+        Ok(Mpv { renderer: Mutex::new(None), core, closing, thread: Mutex::new(Some(thread)) })
+    }
+
+    /// Starts rendering the picture to memory (the player must have been started with [`Options::embedded`]). `on_frame` runs on a
+    /// dedicated thread, once per new video frame (and once after [`Mpv::resize`]); it must not block for long. The picture is
+    /// scaled to fit `width × height` with black bars, like any other video output.
+    pub fn start_frames(&self, width: u32, height: u32, mut on_frame: impl FnMut(Frame<'_>) + Send + 'static) -> Result<(), MpvError> {
+        let mut slot = self.renderer.lock().unwrap();
+        if slot.is_some() {
+            return Err(MpvError::Mpv("the picture is already being rendered".into()));
+        }
+        let (w, h) = (width.clamp(64, 4096), height.clamp(64, 4096));
+        let wake = Arc::new(Wake { flag: Mutex::new(true), cv: std::sync::Condvar::new(), resend: AtomicBool::new(false) });
+        let size = Arc::new((std::sync::atomic::AtomicU32::new(w), std::sync::atomic::AtomicU32::new(h)));
+        let stop = Arc::new(AtomicBool::new(false));
+        let core = self.core.clone();
+        // the context is created here (some platforms require the creating thread) and handed to the render thread
+        let ctx = self.with_handle(|api, handle| {
+            let r = api.render.as_ref().ok_or_else(|| MpvError::Incompatible("this libmpv has no render API".into()))?;
+            let mut ctx: RenderCtx = std::ptr::null_mut();
+            let kind = c("sw")?;
+            let mut params = [RenderParam { kind: RP_API_TYPE, data: kind.as_ptr() as *mut c_void }, RenderParam { kind: 0, data: std::ptr::null_mut() }];
+            // SAFETY: valid handle and a zero-terminated parameter list that outlives the call.
+            let code = unsafe { (r.create)(&mut ctx, handle, params.as_mut_ptr()) };
+            if code < 0 {
+                return Err(api.err(code));
+            }
+            let raw = Arc::into_raw(wake.clone()) as *mut c_void;
+            // SAFETY: `ctx` was just created; `raw` stays valid until the context is freed (released in the render thread).
+            unsafe { (r.set_update_callback)(ctx, Some(on_update), raw) };
+            Ok((ctx as usize, raw as usize))
+        })?;
+        let (ctx_addr, raw_addr) = ctx;
+        let thread = {
+            let (wake, stop, size) = (wake.clone(), stop.clone(), size.clone());
+            std::thread::Builder::new()
+                .name("mpv-frames".into())
+                .spawn(move || {
+                    let r = core.api.render.as_ref().expect("checked above");
+                    let ctx = ctx_addr as RenderCtx;
+                    let mut buf: Vec<u8> = Vec::new();
+                    loop {
+                        {
+                            let mut f = wake.flag.lock().unwrap_or_else(|e| e.into_inner());
+                            while !*f && !stop.load(Ordering::SeqCst) {
+                                f = wake.cv.wait_timeout(f, std::time::Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner()).0;
+                            }
+                            *f = false;
+                        }
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        // SAFETY: valid context; the update flags tell what changed.
+                        let flags = unsafe { (r.update)(ctx) };
+                        let (w, h) = (size.0.load(Ordering::SeqCst), size.1.load(Ordering::SeqCst));
+                        let resized = buf.len() != (w as usize) * (h as usize) * 4;
+                        if flags & UPDATE_FRAME == 0 && !resized && !buf.is_empty() && !wake.resend.swap(false, Ordering::SeqCst) {
+                            continue;
+                        }
+                        if resized {
+                            buf = vec![0u8; (w as usize) * (h as usize) * 4];
+                        }
+                        let mut dims = [w as c_int, h as c_int];
+                        let mut stride = (w as usize) * 4;
+                        let format = CString::new("rgb0").expect("static");
+                        let mut params = [
+                            RenderParam { kind: RP_SW_SIZE, data: dims.as_mut_ptr().cast() },
+                            RenderParam { kind: RP_SW_FORMAT, data: format.as_ptr() as *mut c_void },
+                            RenderParam { kind: RP_SW_STRIDE, data: (&mut stride as *mut usize).cast() },
+                            RenderParam { kind: RP_SW_POINTER, data: buf.as_mut_ptr().cast() },
+                            RenderParam { kind: 0, data: std::ptr::null_mut() },
+                        ];
+                        // SAFETY: the buffer is `w*h*4` bytes with that stride; the parameter list is zero-terminated.
+                        let code = unsafe { (r.render)(ctx, params.as_mut_ptr()) };
+                        if code >= 0 {
+                            on_frame(Frame { width: w, height: h, rgb0: &buf });
+                        }
+                    }
+                    // SAFETY: nothing renders any more; the context is freed once, then the leaked wake-up is released.
+                    unsafe {
+                        (r.set_update_callback)(ctx, None, std::ptr::null_mut());
+                        (r.free)(ctx);
+                        drop(Arc::from_raw(raw_addr as *const Wake));
+                    }
+                })
+                .map_err(|e| MpvError::Mpv(e.to_string()))?
+        };
+        *slot = Some(Renderer { wake, stop, size, thread: Some(thread) });
+        Ok(())
+    }
+
+    /// New target size for the rendered picture (clamped); the next frame has it, and one is sent even while paused.
+    pub fn resize(&self, width: u32, height: u32) {
+        if let Some(r) = self.renderer.lock().unwrap().as_ref() {
+            r.size.0.store(width.clamp(64, 4096), Ordering::SeqCst);
+            r.size.1.store(height.clamp(64, 4096), Ordering::SeqCst);
+            *r.wake.flag.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            r.wake.cv.notify_one();
+        }
+    }
+
+    /// Asks for the current picture again (a client that connected while the video was paused).
+    pub fn resend(&self) {
+        if let Some(r) = self.renderer.lock().unwrap().as_ref() {
+            r.wake.resend.store(true, Ordering::SeqCst);
+            *r.wake.flag.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            r.wake.cv.notify_one();
+        }
     }
 
     fn with_handle<T>(&self, f: impl FnOnce(&Api, Handle) -> Result<T, MpvError>) -> Result<T, MpvError> {
@@ -326,6 +532,10 @@ impl Mpv {
     pub fn close(&self) {
         if self.closing.swap(true, Ordering::SeqCst) {
             return;
+        }
+        // the render context must be freed before the core is destroyed
+        if let Some(mut r) = self.renderer.lock().unwrap().take() {
+            r.shut_down();
         }
         let _ = self.command(&["quit"]);
         if let Some(t) = self.thread.lock().unwrap().take() {

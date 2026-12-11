@@ -33,8 +33,9 @@ addon streams via the addon's own URL straight into `<video>`.
 **Deux lecteurs, un seul contrat : le lecteur reçoit une adresse ou un chemin et ne passe jamais par l'IPC.**
 Par défaut la vidéo se lit **dans la fenêtre de l'application** (lecteur `<video>` de la webview, n° 2 ci-dessous) : l'image, les sous-titres
 cliquables, le dictionnaire (une carte par-dessus l'image, y compris en plein écran) et les commandes forment une seule surface, comme un service de
-streaming. libmpv (n° 1) n'est **plus** le premier choix : il sert de secours quand la webview ne sait pas décoder le fichier (la page le dit et propose
-« Ouvrir dans mpv »), car il s'ouvre dans sa propre fenêtre.
+streaming. libmpv (n° 1) n'est **plus** le premier choix : il sert de secours quand la webview ne sait pas décoder le fichier. Il se présente alors sous deux
+formes : **intégré** (voir « Lecteur libmpv intégré » ci-dessous : l'image reste dans la fenêtre, avec les sous-titres cliquables) ou, sans libmpv intégrable,
+en **fenêtre séparée** (« Ouvrir dans mpv »).
 
 1. **libmpv (application de bureau, si libmpv est installé)** — crate `immersion-mpv`. mpv lit tout (MKV, HEVC, AV1, ASS complet via libass,
    toutes les pistes audio et de sous-titres, y compris **intégrées**). Il dessine dans **sa propre fenêtre native** (pas d'incrustation dans la
@@ -83,12 +84,31 @@ Tout ce qui suit s'exécute **sans réseau**, sur le fichier que l'utilisateur a
 * **Pourquoi pas `alass`** : `alass-core` est sous GPL-3.0, le projet est MIT (et la libmpv embarquée est choisie LGPL pour la même raison). Cette version ne trouve
   ni coupure ni publicité retirée au milieu du film ; voir `TASKS.md`.
 
+## Lecteur libmpv intégré (HEVC, 10 bits, MKV… dans la fenêtre)
+
+Objectif : l'image de ces fichiers **dans la fenêtre**, avec les sous-titres cliquables, le transcript et le dictionnaire par-dessus, comme l'ancienne version egui
+(qui dessinait libmpv en OpenGL dans sa fenêtre). Trois approches ont été comparées (voir `TASKS.md`) ; retenue : **rendu logiciel libmpv → JPEG → `<img>`**.
+
+* `crates/immersion-mpv` : avec `Options.embedded`, mpv démarre en `vo=libmpv` (pas de fenêtre), `hwdec=auto-copy-safe`, `sub-visibility=no` (la page dessine le texte).
+  `Mpv::start_frames(largeur, hauteur, rappel)` crée un contexte de rendu **logiciel** (`mpv_render_context_create`, API « sw », format `rgb0`) et un fil `mpv-frames` qui
+  rend dans un tampon mémoire à chaque nouvelle image ; `Mpv::resize` suit la taille de la zone d'image, `Mpv::resend` renvoie l'image courante (vidéo en pause).
+* `crates/native/src/frames.rs` : `FrameServer`, serveur HTTP **local** (`127.0.0.1`, port aléatoire, jeton aléatoire dans l'adresse, 4 clients au plus, 404 pour tout autre
+  chemin) qui sert un flux `multipart/x-mixed-replace` de JPEG (qualité 80, encodés seulement si un client est connecté). Ce n'est **pas** l'IPC : aucune image ne passe par
+  les commandes Tauri (test `ipc_audit`), et ce n'est pas un proxy du flux vidéo (C5). La CSP autorise `img-src http://127.0.0.1:*`.
+* `mpv_open` accepte `embedded {width,height}` et répond `{ok, frame_url}` ; `mpv_control` gagne `resize` et `volume` (arguments bornés).
+* Page (`frontend/app.js`, `frontend/mpv.js`) : une `<img id="vframe">` remplace `<video>` ; le même lecteur de page pilote libmpv (pause, saut, vitesse, boucle A-B, pistes).
+  Les sous-titres du dossier voisin, le transcript, le décalage et la resynchronisation fonctionnent comme avec `<video>` (cues de la page). Les pistes **incrustées** du MKV
+  ne donnent que la **réplique en cours** (`sub-text`), pas de transcript.
+* **Limites connues** : les styles ASS ne sont pas rendus (la page dessine le texte, les signes à l'écran ne s'affichent pas) ; coût CPU d'un rendu logiciel + JPEG
+  (image plafonnée à 1600×900) ; la fluidité d'un 1080p HEVC 10 bits n'est **pas mesurée**. Testé avec le vrai libmpv sous Linux (`crates/immersion-mpv/tests/frames.rs`,
+  `crates/native/tests/embedded_player.rs`, fixture `hevc10.mkv`) et la page avec un faux shell (`frontend/tests/e2e/player-local.mjs`) ; **pas testé sous Windows/macOS ni dans WebView2**.
+
 ## Vidéo sans image et transcript
 
 * **Son sans image** : quand la WebView décode l'audio mais pas le codec vidéo (HEVC/H.265, 10 bits sans extension système), l'élément `<video>` ne lève **aucune**
   erreur et reste noir. `frontend/video-health.js` le détecte (métadonnées lues sans piste vidéo décodable, ou aucune image décodée après quelques secondes de lecture),
   coupe le son et affiche le choix : ouvrir avec l'image dans mpv, ou une autre source. Le codec lui-même n'est pas lisible depuis la page : le message dit ce qui est probable.
-  Faire apparaître l'image dans la fenêtre pour ces fichiers exigerait un transcodage (ffmpeg) ou un rendu libmpv intégré : non fait.
+  Quand libmpv est disponible, la page **bascule d'elle-même** sur le lecteur libmpv intégré (ci-dessous) ; sinon elle dit pourquoi et propose une autre source.
 * **Transcript** (`frontend/transcript.js`) : liste des répliques à droite de l'image (heure, texte, 2ᵉ langue), réplique en cours surlignée et suivie, clic = saut,
   recherche ; boutons et touches précédente (A), répéter (S), suivante (D), transcript (T).
 

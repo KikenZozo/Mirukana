@@ -16,7 +16,7 @@ fn start() -> Option<(Mpv, Receiver<Event>)> {
         return None;
     }
     let (tx, rx) = channel();
-    let mpv = Mpv::start(&Options { headless: true, title: None, extra: vec![("pause".into(), "yes".into())] }, move |e| {
+    let mpv = Mpv::start(&Options { headless: true, extra: vec![("pause".into(), "yes".into())], ..Default::default() }, move |e| {
         let _ = tx.send(e);
     })
     .expect("start");

@@ -27,7 +27,7 @@ async fn mpv_plays_an_mkv_streamed_from_the_local_engine_and_reports_its_subtitl
     let url2 = url.clone();
     let result = tokio::task::spawn_blocking(move || {
         let (tx, rx) = channel();
-        let mpv = Mpv::start(&Options { headless: true, title: None, extra: vec![("pause".into(), "yes".into())] }, move |e| {
+        let mpv = Mpv::start(&Options { headless: true, title: None, extra: vec![("pause".into(), "yes".into())], ..Default::default() }, move |e| {
             let _ = tx.send(e);
         })
         .unwrap();

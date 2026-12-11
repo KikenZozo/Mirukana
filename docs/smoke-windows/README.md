@@ -29,6 +29,7 @@ Prérequis : Windows 10/11 avec WebView2 (inclus dans Windows 11), un PC *propre
 | 3c | **Sous-titres voisins** : lire depuis la bibliothèque une vidéo qui a un `.srt`/`.ass` du même nom dans son dossier | le fichier japonais est choisi seul et la ligne s'affiche ; les autres fichiers sont proposés dans les listes ; aucune requête réseau |
 | 3d | **Décalage manuel** : boutons −0,1 / +0,1 et touches Z / X | la ligne apparaît plus tôt / plus tard, le compteur affiche le décalage ; « 0 » le remet à zéro |
 | 3e | **Resynchronisation (audio)** avec `ffmpeg` installé (`ffmpeg -version` dans PowerShell), sur des sous-titres volontairement décalés | message « décalés de … », les lignes tombent sur la parole ; sans ffmpeg : message clair, rien n'est modifié ; noter si la musique gêne |
+| 3f | **Vidéo HEVC / 10 bits dans la fenêtre** : ouvrir un MKV HEVC 10 bits (la WebView ne le décode pas), redimensionner la fenêtre, plein écran | l'image apparaît **dans la fenêtre** (pas de fenêtre mpv séparée), le son est synchrone, les sous-titres sont cliquables, le transcript suit, la fluidité est acceptable (noter le CPU) |
 | 4 | Dictionnaire : Réglages → « Télécharger » (ou importer un fichier), clic sur un mot | popup ; mot sauvegardé ; fonctionne ensuite hors ligne |
 | 5 | Ralentissement 0.75×, 0.5× | voir `docs/audio-pitch-test.md` (écoute humaine) |
 | 6 | Boucle A-B | répète |

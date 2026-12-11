@@ -44,6 +44,15 @@ function closeMpv() {
   mpvOpen = false;
   call('mpv_close').catch(() => {});
 }
+/** Opens `source` in libmpv **without a window**: the picture comes back to the page as JPEG (`{ ok, frame_url }`), so the page's own
+ *  subtitles, dictionary and controls sit over it. Any codec libmpv decodes. Answers the object, an error text, or null when libmpv is absent. */
+async function openEmbedded(source, title, size) {
+  if (!(await mpvReady())) return null;
+  try { const r = await call('mpv_open', { source, title, embedded: size }); mpvOpen = true; return r; }
+  catch (e) { return String(e); }
+}
+/** Size to render at for a picture area of `w × h` CSS pixels: device pixels, within 1600 × 900 (the CPU cost is that of encoding each frame). */
+const frameSize = (w, h) => { const k = Math.min(1, 1600 / (w * (devicePixelRatio || 1)), 900 / (h * (devicePixelRatio || 1))), d = (devicePixelRatio || 1) * k; return { width: Math.max(64, Math.round(w * d)), height: Math.max(64, Math.round(h * d)) }; };
 /** Opens `source` (an address or an absolute path) in mpv. Answers whether it worked; the caller falls back to the page's player otherwise. */
 async function openInMpv(source, title) {
   if (!(await mpvReady())) return null;
@@ -307,6 +316,8 @@ function player(src, subs, meta, local = {}) {
   const jp = subs.filter((s) => ['ja', 'jpn'].includes(s.lang));
   const other = subs.filter((s) => !['ja', 'jpn'].includes(s.lang));
   const mpvMode = !!local.mpv;
+  const embedded = !!local.embedded;   // libmpv draws the picture, the page shows it (`<img>`) and keeps every tool
+  const viaMpv = mpvMode || embedded;
   const ctrl = SYNC_CONTROLS(local, mpvMode);
   const heading = meta ? `${meta.title_native || meta.title_romaji}${localEpisode ? ` — épisode ${localEpisode}` : ''}` : (localTitle || 'Lecture');
   const rates = [0.5, 0.75, 0.9, 1, 1.25].map((r) => `<option ${r === 1 ? 'selected' : ''}>${r}</option>`).join('');
@@ -330,7 +341,7 @@ function player(src, subs, meta, local = {}) {
   } else {
     // The picture, the clickable subtitles, the dictionary and the controls are one surface, like a streaming service.
     $view.innerHTML = `<div class="theatre"><div class="stage" id="stage">
-        <video id="v" src="${esc(src)}" preload="metadata" playsinline></video>
+        ${embedded ? `<img id="vframe" class="vframe" alt="" src="${esc(local.frameUrl)}">` : `<video id="v" src="${esc(src)}" preload="metadata" playsinline></video>`}
         <div class="topbar"><button id="back">← Retour</button><span class="ptitle">${esc(heading)}</span></div>
         <div id="fallback" class="fallback" hidden></div>
         <div id="subs"></div><div id="tr" class="tr" aria-live="polite"></div>
@@ -359,9 +370,9 @@ function player(src, subs, meta, local = {}) {
       <aside id="transcript" class="transcript"><div class="thead"><strong>Transcript (JP)</strong><span id="tcount" class="dim"></span></div>
         <input id="tsearch" type="search" placeholder="Rechercher dans les répliques…" aria-label="Rechercher dans les répliques"><div id="tlist" class="tlist"></div></aside></div>`;
   }
-  const v = mpvMode ? createMpvPlayer({ listen: listenMpv, call: (action, args) => (action === 'close' ? call('mpv_close') : call('mpv_control', { action, args })) }) : document.getElementById('v');
+  const v = viaMpv ? createMpvPlayer({ listen: listenMpv, call: (action, args) => (action === 'close' ? call('mpv_close') : call('mpv_control', { action, args })) }) : document.getElementById('v');
   const box = document.getElementById('subs'), dict = document.getElementById('dict');
-  document.getElementById('back').onclick = () => { v.pause(); flush(true); if (mpvMode) v.close(); mpvOpen = false; releaseStream(); (meta ? discover : library)(); };
+  document.getElementById('back').onclick = () => { v.pause(); flush(true); if (viaMpv) v.close(); mpvOpen = false; releaseStream(); (meta ? discover : library)(); };
   let cues = [], rawCues = [], sync = null, manual = 0, A = null, B = null, loop = false;
   let subSource = null;   // where the loaded Japanese subtitles came from, to read their text again for the resynchronisation
   v.preservesPitch = true; v.webkitPreservesPitch = true;     // slowdown keeps the pitch
@@ -382,12 +393,12 @@ function player(src, subs, meta, local = {}) {
   document.getElementById('rate').onchange = (e) => { v.playbackRate = +e.target.value; };
   document.getElementById('a').onclick = () => { A = v.currentTime; refreshLoop(); };
   document.getElementById('b').onclick = () => { B = v.currentTime; refreshLoop(); };
-  const refreshLoop = () => { loop = A != null && B != null && B > A; if (mpvMode) v.abLoop(loop ? A : null, loop ? B : null); document.getElementById('ab').textContent = loop ? `Boucle A-B : ${A.toFixed(1)}–${B.toFixed(1)}s` : 'Boucle A-B : off'; };
+  const refreshLoop = () => { loop = A != null && B != null && B > A; if (viaMpv) v.abLoop(loop ? A : null, loop ? B : null); document.getElementById('ab').textContent = loop ? `Boucle A-B : ${A.toFixed(1)}–${B.toFixed(1)}s` : 'Boucle A-B : off'; };
   document.getElementById('ab').onclick = () => { A = B = null; refreshLoop(); };
   v.addEventListener('timeupdate', () => {
     flush(false);
-    if (loop && !mpvMode && v.currentTime >= B) v.currentTime = A;   // mpv loops by itself, to the frame
-    const c = mpvMode ? v.line() : cues.find((x) => v.currentTime >= x.start && v.currentTime <= x.end);
+    if (loop && !viaMpv && v.currentTime >= B) v.currentTime = A;   // mpv loops by itself, to the frame
+    const c = mpvMode || (embedded && !cues.length) ? v.line() : cues.find((x) => v.currentTime >= x.start && v.currentTime <= x.end);
     const key = `${c?.primary}|${c?.secondary}|${tr.enabled}`;
     if (key === box._key) { tr.line = c || null; return tr.draw(); }   // same line: do not rebuild what the user may be clicking
     box._key = key;
@@ -501,9 +512,9 @@ function player(src, subs, meta, local = {}) {
   };
   // every new subtitle file starts from its own timing: the offsets of the previous one do not carry over
   let onCues = () => {};   // the transcript redraws itself when the lines change (page player only)
-  const setCues = (list, source) => { rawCues = list; sync = null; manual = 0; subSource = source; cues = list; box._key = null; if (mpvMode) v.subDelay(0); paintSync(); onCues(); };
+  const setCues = (list, source) => { rawCues = list; sync = null; manual = 0; subSource = source; cues = list; box._key = null; if (viaMpv) v.subDelay(0); paintSync(); onCues(); };
   const reshift = () => { cues = shiftCues(rawCues, sync, manual); box._key = null; onCues(); };
-  const nudge = (step) => { manual = step === 0 ? 0 : stepOffset(manual, step); if (step === 0) sync = null; if (mpvMode) v.subDelay(manual); else reshift(); const m = document.getElementById('syncmsg'); if (m) delete m.dataset.keep; paintSync(); };
+  const nudge = (step) => { manual = step === 0 ? 0 : stepOffset(manual, step); if (step === 0) sync = null; if (viaMpv) v.subDelay(manual); if (!mpvMode) reshift(); const m = document.getElementById('syncmsg'); if (m) delete m.dataset.keep; paintSync(); };
   document.getElementById('sdm').onclick = () => nudge(-0.1); document.getElementById('sdp').onclick = () => nudge(0.1); document.getElementById('sdr').onclick = () => nudge(0);
   const rs = document.getElementById('resync');
   if (rs) rs.onclick = async () => {
@@ -549,6 +560,7 @@ function player(src, subs, meta, local = {}) {
     if (mpvMode) return mpvAddExternal(it, role);
     // page player: the file joins the Japanese list and is loaded like any other
     jp.push(it);
+    if (embedded) { embeddedPick(jp.length - 1); return; }
     const js = document.getElementById('js');
     js.insertAdjacentHTML('beforeend', `<option value="${jp.length - 1}">${esc(it.addon_id)} — ${esc(it.name)}</option>`);
     js.value = String(jp.length - 1); load();
@@ -577,6 +589,39 @@ function player(src, subs, meta, local = {}) {
       ${meta?.id || local.anilistId ? '<div class="row" style="margin-top:8px"><button id="jphintgo">Chercher des sous-titres japonais</button></div>' : ''}`;
     const go = document.getElementById('jphintgo'); if (go) go.onclick = () => { h.hidden = true; subBtn.click(); };
   };
+  // Embedded player: the selectors offer libmpv's own tracks (inside the file) and the files the page knows (folder, online); a chosen
+  // file is drawn by the page (clickable, transcript), a chosen track by libmpv's text of the current line.
+  function embeddedTracks() {
+    const js = document.getElementById('js'), os = document.getElementById('os');
+    const opt = (val, label, sel) => `<option value="${val}"${sel ? ' selected' : ''}>${esc(label)}</option>`;
+    let pageJp = '', pageOs = '';   // the page-loaded file currently chosen in each selector ('' = none)
+    const fill = () => {
+      const t = v.state.tracks.sub, mine = t.filter((x) => isJapanese(x.lang)), rest = t.filter((x) => !isJapanese(x.lang));
+      const fileLabel = (x) => (x.local ? `📄 ${x.name}` : `⬇ ${x.addon_id}${x.name ? ' — ' + x.name : ''}`);
+      js.innerHTML = '<option value="">Sous-titres JP</option>' + mine.map((x) => opt(`t:${x.id}`, x.label, !pageJp && x.id === v.state.sid)).join('') + jp.map((x, i) => opt(`f:${i}`, fileLabel(x), pageJp === `f:${i}`)).join('');
+      os.innerHTML = '<option value="">2ᵉ langue</option>' + rest.map((x) => opt(`t:${x.id}`, x.label, !pageOs && x.id === v.state.sid2)).join('') + other.map((x, i) => opt(`f:${i}`, x.local ? `📄 ${x.name}` : `⬇ ${x.lang} (${x.addon_id})`, pageOs === `f:${i}`)).join('');
+    };
+    v.addEventListener('tracks', fill); fill();
+    // `load()` reads the selectors by file index: this keeps that contract (the page file is chosen by its index) next to the track ids
+    const pick = (list, val) => (val.startsWith('f:') ? list[+val.slice(2)] : undefined);
+    const choose = (kind, list) => async (ev) => {
+      const val = ev.target.value;
+      if (kind === 'sid') pageJp = val.startsWith('f:') ? val : ''; else pageOs = val.startsWith('f:') ? val : '';
+      try {
+        if (val.startsWith('t:')) await v.setTrack(kind, +val.slice(2)); else await v.setTrack(kind, null);
+        const j = pick(jp, pageJp), o = pick(other, pageOs);
+        if (!j) { setCues([], null); return; }
+        if (j.local || o?.local) {
+          const [text, secondaryText] = await Promise.all([textOf(j), o ? textOf(o) : null]);
+          setCues(await call('subtitles_parse', { text, ...(secondaryText != null ? { secondaryText } : {}) }), j);
+        } else setCues(await call('subtitles_load', { url: j.url, secondaryUrl: o ? o.url : null }), j);
+      } catch (e) { box.textContent = String(e); }
+    };
+    js.onchange = choose('sid', jp); os.onchange = choose('secondary-sid', other);
+    // `load()` (neighbour files, online results) addresses the selectors by file index: route it through the same code
+    embeddedPick = (i) => { pageJp = `f:${i}`; fill(); js.value = pageJp; js.dispatchEvent(new Event('change')); };
+  }
+  let embeddedPick = null;
   if (mpvMode) {
     // The tracks (embedded and external) are mpv's; the selectors reflect them and send choices back.
     setTimeout(() => { if (mpvOpen && !v.state.tracks.sub.some((x) => isJapanese(x.lang))) jpHint(); }, 4000);
@@ -620,9 +665,10 @@ function player(src, subs, meta, local = {}) {
     v.addEventListener('closed', () => { mpvOpen = false; document.getElementById('mpverr').textContent = 'Fenêtre mpv fermée.'; });
     return;
   }
-  if (jp.length) { document.getElementById('js').value = '0'; load(); } else jpHint();   // Japanese subtitles on from the start
+  if (embedded) embeddedTracks();
+  if (jp.length) { if (embedded) embeddedPick(0); else { document.getElementById('js').value = '0'; load(); } } else jpHint();   // Japanese subtitles on from the start
   pageControls();
-  v.play().catch(() => {});
+  if (!embedded) v.play().catch(() => {});   // libmpv starts playing by itself
   // ---- controls of the in-app player
   function pageControls() {
     const $ = (id) => document.getElementById(id);
@@ -651,7 +697,7 @@ function player(src, subs, meta, local = {}) {
     const paintPlay = () => { pp.textContent = v.paused ? '▶' : '⏸'; };
     v.addEventListener('play', paintPlay); v.addEventListener('pause', paintPlay); paintPlay();
     pp.onclick = () => (v.paused ? v.play() : v.pause());
-    v.addEventListener('click', () => pp.click());
+    (embedded ? $('vframe') : v).addEventListener('click', () => pp.click());
     $('m10').onclick = () => { v.currentTime = Math.max(0, v.currentTime - 10); };
     $('p10').onclick = () => { v.currentTime = Math.min(v.duration || Infinity, v.currentTime + 10); };
     const progress = () => {
@@ -665,11 +711,14 @@ function player(src, subs, meta, local = {}) {
     $('fs').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen && stage.requestFullscreen());
     $('cc').onclick = () => { drawer.hidden = !drawer.hidden; };
     // the interface fades out while the picture plays and nobody touches the mouse
+    // the subtitle sits just above the controls, whatever their height (they wrap onto two rows when the stage is narrow)
+    const controlsBar = $('controls');
+    if (controlsBar && window.ResizeObserver) new ResizeObserver(() => stage.style.setProperty('--controls-h', controlsBar.offsetHeight + 'px')).observe(controlsBar);
     let idle;
     const wake = () => { stage.classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => { if (!v.paused && drawer.hidden && dict.hidden) stage.classList.add('idle'); }, 2800); };
     stage.addEventListener('mousemove', wake); stage.addEventListener('pointerdown', wake); v.addEventListener('pause', wake); v.addEventListener('play', wake); wake();
     const onKey = (e) => {
-      if (!document.body.contains(v)) return document.removeEventListener('keydown', onKey);
+      if (!document.body.contains(embedded ? $('vframe') : v)) return document.removeEventListener('keydown', onKey);
       if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) && e.target.type !== 'range') return;
       const k = e.key;
       if (k === ' ') { e.preventDefault(); pp.click(); }
@@ -689,31 +738,54 @@ function player(src, subs, meta, local = {}) {
     document.addEventListener('keydown', onKey);
     // a format the page cannot decode: say so and offer the way out instead of a black rectangle
     let fallbackShown = false;
+    // The webview cannot show this video: libmpv decodes it and the picture comes back into this very page, subtitles and all.
+    const switchToEmbedded = async () => {
+      const r = $('stage').getBoundingClientRect();
+      const res = await openEmbedded(local.path || src, heading, frameSize(r.width, r.height));
+      if (res && typeof res === 'object' && res.frame_url) { player(src, subs, meta, { ...local, embedded: true, frameUrl: res.frame_url }); return true; }
+      return res;   // null: libmpv is absent; a string: why it failed
+    };
     const showFallback = async (title, detail) => {
       if (fallbackShown) return; fallbackShown = true;
       v.pause();   // the soundtrack must not go on under a black rectangle
       const fb = $('fallback');
-      const mpvOk = await mpvReady();
+      if (await mpvReady()) {
+        fb.hidden = false;
+        fb.innerHTML = `<strong style="font-size:20px">${esc(title)}</strong><span class="dim">${esc(detail)}</span><span class="dim">Bascule vers le lecteur compatible (libmpv)…</span>`;
+        const r = await switchToEmbedded();
+        if (r === true) return;
+        fb.innerHTML = `<strong style="font-size:20px">${esc(title)}</strong><span class="dim">${esc(detail)}</span><span class="err">${esc(r || 'libmpv n’a pas pu ouvrir cette vidéo.')}</span>
+          <div class="row" style="justify-content:center;margin:6px 0 0"><button id="fbmpv">Ouvrir dans mpv (fenêtre séparée)</button><button id="fbback">Choisir une autre source</button></div><span id="fberr" class="err"></span>`;
+        $('fbback').onclick = () => $('back').click();
+        $('fbmpv').onclick = async () => {
+          const o = await openInMpv(local.path || src, heading);
+          if (o === true) player(src, subs, meta, { ...local, mpv: true }); else $('fberr').textContent = String(o || 'mpv indisponible');
+        };
+        return;
+      }
       fb.hidden = false;
-      fb.innerHTML = `<strong style="font-size:20px">${esc(title)}</strong>
-        <span class="dim">${esc(detail)}</span>
-        <div class="row" style="justify-content:center;margin:6px 0 0">${mpvOk ? '<button id="fbmpv">Ouvrir avec l’image dans mpv (fenêtre séparée)</button>' : ''}<button id="fbback">Choisir une autre source</button></div>
-        ${mpvOk ? '' : '<span class="dim">Les versions H.264 / AAC (x264) 8 bits se lisent partout ; le HEVC dépend de votre carte graphique et des extensions vidéo de Windows.</span>'}<span id="fberr" class="err"></span>`;
+      fb.innerHTML = `<strong style="font-size:20px">${esc(title)}</strong><span class="dim">${esc(detail)}</span>
+        <div class="row" style="justify-content:center;margin:6px 0 0"><button id="fbback">Choisir une autre source</button></div>
+        <span class="dim">libmpv est introuvable : les versions H.264 / AAC (x264) 8 bits se lisent dans le lecteur intégré ; le HEVC dépend de votre carte graphique et des extensions vidéo de Windows.</span>`;
       $('fbback').onclick = () => $('back').click();
-      const go = $('fbmpv');
-      if (go) go.onclick = async () => {
-        const r = await openInMpv(local.path || src, heading);
-        if (r === true) player(src, subs, meta, { ...local, mpv: true }); else $('fberr').textContent = String(r || 'mpv indisponible');
-      };
     };
-    v.addEventListener('error', () => {
-      const code = v.error && v.error.code;
-      showFallback('Cette vidéo ne peut pas être lue dans le lecteur intégré.', code === 3 || code === 4 ? 'Son format (codec vidéo ou audio, souvent HEVC ou audio DTS) n’est pas pris en charge ici.' : ((v.error && v.error.message) || 'Erreur de lecture.'));
-    });
-    // The worse case raises no error at all: the sound plays, the picture stays black (video codec the webview cannot decode).
-    const checkPicture = () => { if (pictureMissing(snapshot(v))) showFallback('L’image de cette vidéo ne peut pas être affichée ici.', missingPictureMessage()); };
-    v.addEventListener('loadedmetadata', checkPicture);
-    v.addEventListener('timeupdate', checkPicture);
+    if (embedded) {
+      v.addEventListener('error', (m) => { const fb = $('fallback'); fb.hidden = false; fb.innerHTML = `<strong style="font-size:20px">Cette vidéo n’a pas pu être lue.</strong><span class="err">${esc(String(m))}</span><div class="row" style="justify-content:center"><button id="fbback">Choisir une autre source</button></div>`; $('fbback').onclick = () => $('back').click(); });
+      v.addEventListener('closed', () => { mpvOpen = false; });
+      // the picture follows the size of its area (window, full screen)
+      let resizing;
+      new ResizeObserver(() => { clearTimeout(resizing); resizing = setTimeout(() => { const r = $('stage').getBoundingClientRect(), f = frameSize(r.width, r.height); v.resize(f.width, f.height); }, 150); }).observe($('stage'));
+      v.addEventListener('ended', () => { /* keep-open: the last picture stays */ });
+    } else {
+      v.addEventListener('error', () => {
+        const code = v.error && v.error.code;
+        showFallback('Cette vidéo ne peut pas être lue dans le lecteur intégré.', code === 3 || code === 4 ? 'Son format (codec vidéo ou audio, souvent HEVC ou audio DTS) n’est pas pris en charge ici.' : ((v.error && v.error.message) || 'Erreur de lecture.'));
+      });
+      // The worse case raises no error at all: the sound plays, the picture stays black (video codec the webview cannot decode).
+      const checkPicture = () => { if (pictureMissing(snapshot(v))) showFallback('L’image de cette vidéo ne peut pas être affichée ici.', missingPictureMessage()); };
+      v.addEventListener('loadedmetadata', checkPicture);
+      v.addEventListener('timeupdate', checkPicture);
+    }
     $('back').addEventListener('click', () => { if (document.fullscreenElement) document.exitFullscreen(); });
   }
 }

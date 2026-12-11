@@ -23,7 +23,7 @@ fn opens_a_native_window_with_the_requested_title_and_plays_in_it() {
     }
     let title = format!("Immersion window test {}", std::process::id());
     let (tx, rx) = channel();
-    let mpv = Mpv::start(&Options { headless: false, title: Some(title.clone()), extra: vec![] }, move |e| {
+    let mpv = Mpv::start(&Options { headless: false, title: Some(title.clone()), ..Default::default() }, move |e| {
         let _ = tx.send(e);
     })
     .expect("start");

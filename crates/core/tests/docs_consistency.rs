@@ -119,12 +119,13 @@ fn the_player_subtitle_work_is_documented_and_has_its_tests() {
         assert!(tasks.contains(needle), "TASKS.md must mention `{needle}`");
     }
     let arch = read("../../docs/architecture.md");
-    for needle in ["subtitle_resync", "local_subtitles", "sub-delay", "alass", "video-health.js", "transcript.js"] {
+    for needle in ["subtitle_resync", "local_subtitles", "sub-delay", "alass", "video-health.js", "transcript.js", "Lecteur libmpv intégré", "FrameServer"] {
         assert!(arch.contains(needle), "docs/architecture.md must mention `{needle}`");
     }
     let smoke = read("../../docs/smoke-windows/README.md");
+    assert!(smoke.contains("| 3f |"), "the Windows smoke test must cover HEVC shown in the window");
     assert!(smoke.contains("| 3c |") && smoke.contains("| 3d |") && smoke.contains("| 3e |"), "the Windows smoke test must cover local subtitles, the offset and the resynchronisation");
-    for f in ["frontend/tests/e2e/player-local.mjs", "frontend/tests/subsync.test.mjs", "crates/native/src/resync.rs", "crates/native/src/subtitles_local.rs"] {
+    for f in ["frontend/tests/e2e/player-local.mjs", "frontend/tests/subsync.test.mjs", "crates/native/src/resync.rs", "crates/native/src/subtitles_local.rs", "crates/native/src/frames.rs", "crates/native/tests/embedded_player.rs", "crates/immersion-mpv/tests/frames.rs"] {
         assert!(std::path::Path::new(&format!("{}/../../{f}", env!("CARGO_MANIFEST_DIR"))).exists(), "{f} is missing");
     }
     // the licence reason for not using alass must stay true: no GPL crate in the dependency tree of the application

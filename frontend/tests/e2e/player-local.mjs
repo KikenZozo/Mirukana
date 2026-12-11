@@ -11,11 +11,12 @@ import { execFileSync } from 'node:child_process';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const FRONT = fileURLToPath(new URL('../..', import.meta.url)), SP = fs.mkdtempSync(path.join(os.tmpdir(), 'immersion-local-'));
+execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x180:duration=1', '-frames:v', '1', path.join(SP, 'frame.jpg')]);
 execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=duration=8:size=320x180:rate=15', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=8', '-c:v', 'libvpx', '-b:v', '200k', '-c:a', 'libvorbis', path.join(SP, 't.webm')]);
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webm': 'video/webm' };
+const types = { '.jpg': 'image/jpeg', '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webm': 'video/webm' };
 const server = http.createServer((req, res) => {
   const u = req.url.split('?')[0];
-  const file = u === '/t.webm' ? path.join(SP, 't.webm') : path.join(FRONT, u === '/' ? 'index.html' : u);
+  const file = u === '/t.webm' ? path.join(SP, 't.webm') : u === '/frame.jpg' ? path.join(SP, 'frame.jpg') : path.join(FRONT, u === '/' ? 'index.html' : u);
   if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
   const buf = fs.readFileSync(file), range = req.headers.range;
   if (range) { const m = /bytes=(\d+)-(\d*)/.exec(range); const a = +m[1], b = m[2] ? +m[2] : buf.length - 1; res.writeHead(206, { 'Content-Type': types[path.extname(file)], 'Content-Range': `bytes ${a}-${b}/${buf.length}`, 'Accept-Ranges': 'bytes' }); return res.end(buf.subarray(a, b + 1)); }
@@ -47,6 +48,9 @@ await page.addInitScript(() => {
   };
   const nat = {
     mpv_available: () => ({ available: true, reason: null }),
+    mpv_open: (a) => { if (window.__mpvOpen === 'fail') throw 'Le lecteur mpv n’a pas pu démarrer.'; return { ok: true, frame_url: location.origin + '/frame.jpg' }; },
+    mpv_control: () => true,
+    mpv_close: () => true,
     local_subtitles: () => [{ name: 'Demo - 03.ja.srt', lang: 'ja', format: 'srt', size: 100 }, { name: 'Demo - 03.fr.srt', lang: 'fr', format: 'srt', size: 100 }],
     local_subtitle_read: (a) => ({ text: SRT(1, 4) + '\n#' + a.name }),
     subtitle_resync: () => { if (window.__resync === 'fail') throw 'ffmpeg est introuvable : installez-le pour resynchroniser, ou réglez le décalage à la main.'; return { offset: 2, drift: 0, t0: 1, t1: 7, score: 0.42 }; },
@@ -56,7 +60,7 @@ await page.addInitScript(() => {
     const args = JSON.parse(a.payload || '{}'); calls.push([a.command, args]);
     if (!h[a.command]) throw 'unstubbed ' + a.command;
     return JSON.stringify(h[a.command](args));
-  } }, event: { listen: async () => () => {} } };
+  } }, event: { listen: async (name, cb) => { window.__emitMpv = (payload) => cb({ payload }); return () => {}; } } };
 });
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 const called = (name) => page.evaluate((n) => window.__calls.filter((c) => c[0] === n), name);
@@ -149,15 +153,59 @@ const q = (await called('subtitle_sources_search'))[0][1];
 ok(q.anilistId === 7 && q.episode === 3 && q.titles.native === 'デモ', 'the search uses the matched title and the episode: ' + JSON.stringify(q));
 ok((await called('catalog_media')).length === 1, 'the titles were read from the catalogue once');
 
-// 5. sound but no picture: no `error` event is raised, the page must say so instead of showing black
-await page.evaluate(() => { window.__blind = true; });
+// 5. sound but no picture, libmpv unable to help: the page says so (no black rectangle) and offers the ways out
+await page.evaluate(() => { window.__blind = true; window.__mpvOpen = 'fail'; });
 await page.click('#back');
 await page.click('nav button[data-view=library]');
 await page.waitForSelector('#items button[data-i]'); await page.click('#items button[data-i]');
-await page.waitForSelector('#fallback:not([hidden])', { timeout: 8000 });
+await page.waitForSelector('#fbmpv', { timeout: 8000 });
 ok((await page.textContent('#fallback')).includes('image de cette vidéo ne peut pas être affichée'), 'a video without decodable picture is reported, not left black');
 ok(await page.evaluate(() => document.getElementById('v').paused), 'the sound is stopped under the message');
-ok(await page.evaluate(() => !!document.getElementById('fbmpv') && !!document.getElementById('fbback')), 'the way out is offered: mpv with the picture, or another source');
+ok((await page.textContent('#fallback')).includes('n’a pas pu démarrer'), 'and why libmpv could not take over');
+ok(await page.evaluate(() => !!document.getElementById('fbback')), 'the way out is offered: another source');
+await page.click('#fbback');
+
+// 6. sound but no picture, libmpv available: the page switches to the embedded player by itself
+await page.evaluate(() => { window.__mpvOpen = 'ok'; window.__calls.length = 0; });
+await page.click('nav button[data-view=library]');
+await page.waitForSelector('#items button[data-i]'); await page.click('#items button[data-i]');
+await page.waitForSelector('#vframe', { timeout: 8000 });
+const opened = (await called('mpv_open'))[0][1];
+ok(opened.source === '/t.webm' && opened.embedded.width >= 64 && opened.embedded.height >= 64, 'libmpv is asked for a windowless player of the size of the picture area: ' + JSON.stringify(opened.embedded));
+ok(await page.evaluate(() => !document.getElementById('v') && document.getElementById('vframe').getAttribute('src').endsWith('/frame.jpg')), 'the picture is an <img> fed by the frame address, there is no <video>');
+await page.waitForFunction(() => document.getElementById('vframe').complete && document.getElementById('vframe').naturalWidth > 0, null, { timeout: 5000 });
+ok(true, 'the frame address serves a real picture');
+// libmpv's events drive the page
+await page.evaluate(() => {
+  const e = (name, value) => window.__emitMpv({ event: 'property', name, value });
+  e('duration', '8'); e('pause', 'no'); e('time-pos', '2.0');
+  e('track-list', JSON.stringify([{ id: 1, type: 'sub', lang: 'jpn', title: 'Embedded', codec: 'ass', selected: true }, { id: 2, type: 'audio', lang: 'jpn' }]));
+});
+await page.waitForFunction(() => document.getElementById('subs').textContent.includes('こんにちは'), null, { timeout: 5000 });
+ok(true, 'the Japanese file of the folder is loaded and shown over the libmpv picture');
+ok(await page.evaluate(() => document.getElementById('clock').textContent.includes('0:02') && document.getElementById('clock').textContent.includes('0:08')), 'the clock follows libmpv: ' + await page.textContent('#clock'));
+ok((await page.locator('#tlist .tline').count()) === 2, 'the transcript is there too');
+ok(await page.evaluate(() => [...document.querySelectorAll('#js option')].some((o) => o.value === 't:1') && [...document.querySelectorAll('#js option')].some((o) => o.value === 'f:0')), 'the selector offers libmpv\'s own track and the folder file');
+// controls reach libmpv
+await page.evaluate(() => { window.__calls.length = 0; });
+await page.click('#pp');
+await page.click('#nextl');
+await page.click('#a'); await page.click('#b');
+const mc = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'mpv_control').map((c) => c[1]));
+ok(mc.some((c) => c.action === 'pause' && c.args.value === true), 'pause reaches libmpv');
+ok(mc.some((c) => c.action === 'seek' && c.args.absolute === true && c.args.seconds === 5), 'next line seeks libmpv to 5 s');
+ok(mc.some((c) => c.action === 'ab_loop'), 'the A-B loop is libmpv\'s');
+// the subtitle of libmpv's own track: its current line is drawn by the page, and clickable
+await page.evaluate(() => { const j = document.getElementById('js'); j.value = 't:1'; j.dispatchEvent(new Event('change', { bubbles: true })); });
+await page.evaluate(() => { window.__emitMpv({ event: 'property', name: 'sub-text', value: 'ピーマン' }); window.__emitMpv({ event: 'property', name: 'time-pos', value: '3.4' }); });
+await page.waitForFunction(() => document.getElementById('subs').textContent.includes('ピーマン'), null, { timeout: 5000 });
+ok(await page.evaluate(() => document.querySelectorAll('#subs .jp span[data-i]').length === 4), 'a line of libmpv\'s own track is split into clickable characters');
+ok((await page.evaluate(() => window.__calls.filter((c) => c[0] === 'mpv_control' && c[1].action === 'track').pop()[1].args)).id === 1, 'choosing the track tells libmpv');
+// the picture follows the window
+await page.evaluate(() => { window.__calls.length = 0; });
+await page.setViewportSize({ width: 900, height: 600 });
+await page.waitForFunction(() => window.__calls.some((c) => c[0] === 'mpv_control' && c[1].action === 'resize'), null, { timeout: 5000 });
+ok(true, 'resizing the window resizes libmpv\'s picture');
 
 ok(errors.length === 0, 'no page error: ' + errors.join(' | '));
 await browser.close(); server.close();
