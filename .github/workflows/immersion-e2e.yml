@@ -64,6 +64,9 @@ jobs:
       - name: Tests (workspace)
         run: cargo test --workspace --features app-tauri/dev-keys
 
+      - name: libmpv opens its own native window and plays in it (Xvfb)
+        run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x800x24" cargo test -p immersion-mpv --test window -- --nocapture
+
       - name: Build keys guard (no default key)
         run: scripts/test_build_keys.sh
 

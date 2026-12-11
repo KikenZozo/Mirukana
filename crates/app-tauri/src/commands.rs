@@ -150,11 +150,19 @@ use immersion_mpv::{Event as MpvEvent, Mpv, Options as MpvOptions};
 /// `{ "available": bool, "reason": string|null }`.
 #[tauri::command]
 pub async fn mpv_available() -> Res {
+    if mpv_disabled() {
+        return Ok(json!({ "available": false, "reason": "IMMERSION_DISABLE_MPV" }).to_string());
+    }
     Ok(match Mpv::available() {
         Ok(()) => json!({ "available": true, "reason": null }),
         Err(x) => json!({ "available": false, "reason": x.to_string() }),
     }
     .to_string())
+}
+
+/// `IMMERSION_DISABLE_MPV=1` keeps the webview's own player (used by the end-to-end test of that player, and as an escape hatch).
+fn mpv_disabled() -> bool {
+    std::env::var("IMMERSION_DISABLE_MPV").map(|v| !v.is_empty() && v != "0").unwrap_or(false)
 }
 
 /// What mpv is allowed to open: a file that exists on this machine, or an http(s) address (an addon's direct URL, or the local
@@ -198,6 +206,9 @@ fn mpv_payload(ev: MpvEvent) -> Value {
 #[tauri::command]
 pub async fn mpv_open(app: AppHandle, s: State<'_, Shared>, source: String, title: Option<String>) -> Res {
     use tauri::Emitter;
+    if mpv_disabled() {
+        return Err("Le lecteur mpv est désactivé.".into());
+    }
     let source = playable_source(&source)?;
     let old = s.mpv.lock().unwrap().take();
     let handle = app.clone();

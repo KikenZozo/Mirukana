@@ -7,6 +7,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 W=${SMOKE_DIR:-/tmp/immersion-e2e}; rm -rf "$W"; mkdir -p "$W/home" "$W/addon/media" "$W/tokens"
 export SMOKE_DIR=$W APP=${APP:-$ROOT/target/debug/app-tauri} TOKENS_DIR=$W/tokens
 export HOME=$W/home XDG_DATA_HOME=$W/home/data XDG_CONFIG_HOME=$W/home/cfg XDG_CACHE_HOME=$W/home/cache
+export IMMERSION_DISABLE_MPV=1   # this scenario tests the webview's own <video> player; mpv has its own scenario below
 export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=:77
 export IMMERSION_ANILIST_ENDPOINT=http://127.0.0.1:7002/ IMMERSION_DICT_MANIFEST_URL=http://127.0.0.1:7002/dict/manifest.json IMMERSION_ID_MAP_ENDPOINT=http://127.0.0.1:7002
 L="$ROOT/target/debug/licensectl"; K=$ROOT/crates/app-tauri/dev-keys/DEV_license_secret.key

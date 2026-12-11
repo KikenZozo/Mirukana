@@ -10,17 +10,21 @@ $ProgressPreference = "SilentlyContinue"
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $headers = @{ "User-Agent" = "immersion-build" }
 if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $env:GITHUB_TOKEN" }
-$rel = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest"
-# mpv-dev-lgpl-x86_64-YYYYMMDD-git-HASH.7z  (not the "-v3" CPU-specific variant, not i686, not the GPL "mpv-dev-x86_64-…")
-$asset = $rel.assets | Where-Object { $_.name -match '^mpv-dev-lgpl-x86_64-\d{8}-git-[0-9a-f]+\.7z$' } | Select-Object -First 1
-if (-not $asset) {
-  Write-Host "Assets of $($rel.tag_name):"; $rel.assets | ForEach-Object { Write-Host "  $($_.name)" }
-  throw "No LGPL x86_64 libmpv asset found in release $($rel.tag_name): refusing to fall back to a GPL build."
+# Build providers, in order. Only a build whose asset name says "lgpl" is accepted.
+$repos = @("shinchiro/mpv-winbuild-cmake", "zhongfly/mpv-winbuild")
+$asset = $null; $rel = $null
+foreach ($repo in $repos) {
+  try { $r = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/releases/latest" } catch { Write-Host "${repo}: $($_.Exception.Message)"; continue }
+  # mpv-dev-lgpl-x86_64-YYYYMMDD-git-HASH.7z  (not the "-v3" CPU-specific variant, not i686/aarch64, not the GPL "mpv-dev-x86_64-...")
+  $a = $r.assets | Where-Object { $_.name -match '^mpv-dev-lgpl-x86_64-\d{8}-git-[0-9a-f]+\.7z$' } | Select-Object -First 1
+  if ($a) { $asset = $a; $rel = $r; $from = $repo; break }
+  Write-Host "${repo} $($r.tag_name): no LGPL x86_64 libmpv asset. Assets:"; $r.assets | ForEach-Object { Write-Host "  $($_.name)" }
 }
+if (-not $asset) { throw "No LGPL x86_64 libmpv build found in: $($repos -join ', '). Refusing to fall back to a GPL build." }
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("libmpv-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 $archive = Join-Path $tmp $asset.name
-Write-Host "Downloading $($asset.name) ($($asset.size) bytes) from release $($rel.tag_name)"
+Write-Host "Downloading $($asset.name) ($($asset.size) bytes) from $from, release $($rel.tag_name)"
 Invoke-WebRequest -Headers $headers -Uri $asset.browser_download_url -OutFile $archive
 $sha = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLower()
 Write-Host "SHA-256 of the archive: $sha"
@@ -36,7 +40,7 @@ Copy-Item $dll.FullName (Join-Path $Out "libmpv-2.dll") -Force
 @"
 libmpv (libmpv-2.dll) — mpv's client library, LGPL v2.1 or later build.
 Project: https://mpv.io  — source: https://github.com/mpv-player/mpv
-Windows build: https://github.com/shinchiro/mpv-winbuild-cmake (release $($rel.tag_name), $($asset.name), SHA-256 $sha).
+Windows build: https://github.com/$from (release $($rel.tag_name), $($asset.name), SHA-256 $sha).
 The library is loaded at run time as a separate file: you may replace libmpv-2.dll by another build compatible with mpv's
 client API 2.x (for instance one you compiled from the source above).
 "@ | Set-Content -Encoding UTF8 (Join-Path $Out "LIBMPV-NOTICE.txt")
