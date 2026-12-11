@@ -36,7 +36,7 @@ const mock = {
 
 // Commands that need a native dialog / file system stay separate Tauri commands; every other command goes through the
 // single `invoke(command, json)` of the command layer (`immersion-commands`), which the web build exposes too.
-const NATIVE_ONLY = new Set(['library_choose_folder', 'dictionary_import', 'update_check', 'update_install', 'play_torrent']);
+const NATIVE_ONLY = new Set(['library_choose_folder', 'dictionary_import', 'update_check', 'update_install', 'play_torrent', 'stop_torrent']);
 
 export async function call(cmd, args = {}) {
   if (globalThis.immersionInvoke && !NATIVE_ONLY.has(cmd)) return JSON.parse(await globalThis.immersionInvoke(cmd, JSON.stringify(args))); // web (WASM)

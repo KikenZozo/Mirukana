@@ -121,5 +121,19 @@ pub async fn play_torrent(app: AppHandle, s: State<'_, Shared>, info_hash: Strin
         .await?;
     let hash = engine.add_magnet(&magnet).await.map_err(fail)?;
     let url = engine.get_stream_url(&hash, file_idx).await.map_err(fail)?;
+    // One source at a time on the disk: the previous one (if any) is deleted now that this one is ready.
+    engine.retain_only(Some(&hash)).await.map_err(fail)?;
     Ok(json!({ "url": url }).to_string())
+}
+
+/// The user left the player: stops the source and **deletes what it downloaded**. Nothing to do when the engine never started.
+#[tauri::command]
+pub async fn stop_torrent(s: State<'_, Shared>) -> Res {
+    if let Some(engine) = s.torrents.get() {
+        engine.forget_all().await.map_err(|x| {
+            eprintln!("stop_torrent: {x}");
+            source_error(&x)
+        })?;
+    }
+    Ok("true".into())
 }

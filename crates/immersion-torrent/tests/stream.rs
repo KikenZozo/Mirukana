@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::*;
 use immersion_torrent::{magnet_uri, TorrentError};
 use reqwest::header::{CONTENT_RANGE, RANGE};
@@ -113,6 +115,72 @@ async fn the_local_server_is_read_only_and_loopback() {
     let r = c.get(&url).header("Host", "attacker.example").send().await.unwrap();
     assert_eq!(r.status(), StatusCode::FORBIDDEN);
     assert_eq!(c.get(&url).header(RANGE, "bytes=0-1").send().await.unwrap().status(), StatusCode::PARTIAL_CONTENT);
+    t.shutdown().await;
+    f.seeder.stop().await;
+}
+
+fn files_under(dir: &std::path::Path) -> Vec<(std::path::PathBuf, u64)> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() { out.extend(files_under(&p)); } else { out.push((p.clone(), e.metadata().map(|m| m.len()).unwrap_or(0))); }
+    }
+    out
+}
+
+/// The point of streaming: while it plays the data is on the disk, and once the user leaves nothing remains.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_stays_on_the_disk_once_the_user_leaves() {
+    let mut f = fixture().await;
+    let t = leecher(&mut f).await;
+    let hash = t.add_magnet(&magnet_uri(&f.hash).unwrap()).await.unwrap();
+    let url = t.get_stream_url(&hash, None).await.unwrap();
+    let c = client_http();
+    assert_eq!(c.get(&url).send().await.unwrap().bytes().await.unwrap().len(), MAIN_LEN);
+    assert!(files_under(&f.leech_dir).iter().map(|(_, n)| n).sum::<u64>() >= MAIN_LEN as u64, "while it plays the data is cached on disk");
+
+    t.forget(&hash).await.unwrap();
+    assert!(files_under(&f.leech_dir).is_empty(), "nothing left after forget: {:?}", files_under(&f.leech_dir));
+    assert!(t.file_progress(&hash).is_err(), "the source is gone");
+    assert_eq!(c.get(&url).send().await.unwrap().status(), StatusCode::NOT_FOUND, "its stream is gone too");
+    t.forget(&hash).await.unwrap(); // idempotent
+    t.forget_all().await.unwrap();
+    t.shutdown().await;
+    f.seeder.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn opening_a_source_keeps_only_that_source_on_the_disk() {
+    let mut f = fixture().await;
+    // a second, different torrent held by the same seeder
+    let other_dir = f._dirs.0.path().join("other");
+    std::fs::create_dir_all(&other_dir).unwrap();
+    // two files, so that the torrent lives in its own sub-folder on the seeder (a single-file torrent would be looked up at its root)
+    std::fs::write(other_dir.join("only.bin"), bytes(99, 400_000)).unwrap();
+    std::fs::write(other_dir.join("zz_small.bin"), bytes(98, 1000)).unwrap();
+    let created = librqbit::create_torrent(&other_dir, librqbit::CreateTorrentOptions { name: None, piece_length: Some(64 * 1024) }).await.unwrap();
+    let other_hash = created.info_hash().as_string();
+    let h = f.seeder.add_torrent(librqbit::AddTorrent::from_bytes(created.as_bytes().unwrap()), Some(librqbit::AddTorrentOptions { overwrite: true, ..Default::default() })).await.unwrap().into_handle().unwrap();
+    h.wait_until_initialized().await.unwrap();
+    for _ in 0..100 {
+        if h.stats().finished { break; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(h.stats().finished, "the seeder must own the second torrent");
+
+    let t = leecher(&mut f).await;
+    let a = t.add_magnet(&magnet_uri(&f.hash).unwrap()).await.unwrap();
+    let url_a = t.get_stream_url(&a, None).await.unwrap();
+    assert_eq!(client_http().get(&url_a).send().await.unwrap().bytes().await.unwrap().len(), MAIN_LEN);
+
+    let b = t.add_magnet(&magnet_uri(&other_hash).unwrap()).await.unwrap();
+    let url_b = t.get_stream_url(&b, Some(0)).await.unwrap();
+    t.retain_only(Some(&b)).await.unwrap(); // what `play_torrent` does once the new source is ready
+    assert!(t.file_progress(&a).is_err() && t.file_progress(&b).is_ok());
+    assert_eq!(client_http().get(&url_b).send().await.unwrap().bytes().await.unwrap().len(), 400_000);
+    assert!(files_under(&f.leech_dir).iter().all(|(p, _)| !p.to_string_lossy().contains("pack")), "the first source's files are deleted");
+    t.forget_all().await.unwrap();
+    assert!(files_under(&f.leech_dir).is_empty());
     t.shutdown().await;
     f.seeder.stop().await;
 }

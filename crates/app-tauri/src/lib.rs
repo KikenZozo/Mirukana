@@ -61,6 +61,9 @@ pub fn run() {
             for f in tauri::async_runtime::block_on(commands::saved_folders(&state)) {
                 let _ = app.asset_protocol_scope().allow_directory(f, true);
             }
+            // Sources are only kept while they play: whatever a previous run left behind (crash, forced quit) goes first.
+            // Local disk only, no network.
+            let _ = immersion_torrent::clear_dir(&app.path().app_cache_dir()?.join("sources"));
             app.manage(Shared { state: Arc::new(state), torrents: tokio::sync::OnceCell::new() });
             Ok(())
         })
@@ -71,6 +74,7 @@ pub fn run() {
             commands::update_check,
             commands::update_install,
             commands::play_torrent,
+            commands::stop_torrent,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

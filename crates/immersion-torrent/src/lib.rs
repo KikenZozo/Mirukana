@@ -76,6 +76,25 @@ pub fn magnet_uri(info_hash: &str) -> Result<String, TorrentError> {
     Ok(format!("magnet:?xt=urn:btih:{}", normalize_info_hash(info_hash)?))
 }
 
+/// Empties `dir` (not `dir` itself) without following symbolic links. The application calls it on **its own** source
+/// folder at start-up: whatever a previous run left behind (crash, forced quit) is removed before anything else happens.
+pub fn clear_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let path = entry?.path();
+        if std::fs::symlink_metadata(&path)?.is_dir() {
+            std::fs::remove_dir_all(&path)?;
+        } else {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
 /// At most this many trackers are used for one source.
 pub const MAX_TRACKERS: usize = 12;
 
@@ -238,6 +257,33 @@ impl TorrentSession {
         Ok(handle.stats().file_progress)
     }
 
+    /// Stops a source **and deletes everything it downloaded**. Nothing stays on the disk: the data only exists while
+    /// the user is watching. Idempotent: a source that is not (or no longer) there is not an error.
+    pub async fn forget(&self, torrent_id: &str) -> Result<(), TorrentError> {
+        let id = normalize_info_hash(torrent_id)?.parse::<Id20>().map_err(TorrentError::Librqbit)?;
+        if self.session.get(TorrentIdOrHash::Hash(id)).is_none() {
+            return Ok(());
+        }
+        self.session.delete(TorrentIdOrHash::Hash(id), true).await?;
+        Ok(())
+    }
+
+    /// [`forget`](Self::forget) for every source the engine holds (the user left the player).
+    pub async fn forget_all(&self) -> Result<(), TorrentError> {
+        self.retain_only(None).await
+    }
+
+    /// Forgets every source except `keep`: one source at a time is on the disk. The caller opens the new source first and
+    /// calls this once it is ready, so the previous one keeps playing until then.
+    pub async fn retain_only(&self, keep: Option<&str>) -> Result<(), TorrentError> {
+        let keep = keep.map(normalize_info_hash).transpose()?;
+        let all: Vec<String> = self.session.with_torrents(|it| it.map(|(_, t)| t.info_hash().as_string()).collect());
+        for h in all.into_iter().filter(|h| Some(h) != keep.as_ref()) {
+            self.forget(&h).await?;
+        }
+        Ok(())
+    }
+
     /// Stops the engine and the local server.
     pub async fn shutdown(&self) {
         self.server.abort();
@@ -309,6 +355,23 @@ mod tests {
         assert_eq!(parsed.trackers, ["udp://t.example:1337/announce?a=1&b=2", "udp://u.example/x#&dn=evil"], "round trip through the real magnet parser");
         assert!(parsed.name.is_none(), "an addon cannot smuggle `dn`/`so`/`xt` through a tracker value");
         assert!(matches!(magnet_uri_with_sources("zz", &[]), Err(TorrentError::InvalidInfoHash)));
+    }
+
+    #[test]
+    fn clear_dir_empties_the_folder_but_keeps_it_and_never_follows_links() {
+        let d = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("precious.txt"), "keep").unwrap();
+        let dir = d.path().join("sources");
+        std::fs::create_dir_all(dir.join("a/b")).unwrap();
+        std::fs::write(dir.join("a/b/x.bin"), "x").unwrap();
+        std::fs::write(dir.join("y.bin"), "y").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.path(), dir.join("link")).unwrap();
+        clear_dir(&dir).unwrap();
+        assert!(dir.is_dir() && std::fs::read_dir(&dir).unwrap().next().is_none());
+        assert!(outside.path().join("precious.txt").exists(), "a symlink is removed, its target is not touched");
+        clear_dir(&d.path().join("missing")).unwrap(); // nothing to clear is fine
     }
 
     #[test]

@@ -16,9 +16,22 @@ document.getElementById('nav').addEventListener('click', (ev) => {
   if (!b) return;
   document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('active', x === b));
   currentView = b.dataset.view;
+  releaseStream();
   views[currentView]();
 });
 
+
+// A source opened by the desktop application's local engine only exists while it plays: leaving the player (back button,
+// another screen, closing the window) stops it and deletes what it downloaded. Start-up also clears any leftover.
+let streamOpen = false;
+function releaseStream() {
+  if (!streamOpen) return;
+  streamOpen = false;
+  const v = document.getElementById('v');
+  if (v) { v.pause(); v.removeAttribute('src'); v.load(); } // closes the connection before the data is deleted
+  call('stop_torrent').catch(() => {});
+}
+window.addEventListener('pagehide', releaseStream);
 
 // ---------- état verrouillé (Supporter) ----------
 const isLocked = (e) => String(e).startsWith('supporter_feature:');
@@ -37,7 +50,7 @@ async function profileBar() {
     : `<select id="pf">${p.profiles.map((x) => `<option value="${x.id}" ${x.id === p.active ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
   document.getElementById('pf').onchange = async (e) => {
     if (e.target.value === '__locked') { e.target.selectedIndex = 0; goSupport(); return; }
-    await call('profile_select', { id: +e.target.value }); profileBar(); views[currentView]();
+    await call('profile_select', { id: +e.target.value }); profileBar(); releaseStream(); views[currentView]();
   };
 }
 
@@ -135,6 +148,7 @@ async function openSource(s, btn, subs, m) {
     catch (e) { note.className = 'err reason'; note.textContent = String(e); return; }
     finally { btn.disabled = false; btn.textContent = label; }
     note.remove();
+    streamOpen = true;
   }
   player(url, subs, m);
 }
@@ -243,7 +257,7 @@ function player(src, subs, meta, local = {}) {
       <button id="file">Sous-titres locaux…</button><input id="localsub" type="file" accept=".srt,.vtt,.ass" hidden>
     </div><div id="dict" class="panel" hidden></div>`;
   const v = document.getElementById('v'), box = document.getElementById('subs'), dict = document.getElementById('dict');
-  document.getElementById('back').onclick = () => { v.pause(); flush(true); (meta ? discover : library)(); };
+  document.getElementById('back').onclick = () => { v.pause(); flush(true); releaseStream(); (meta ? discover : library)(); };
   let cues = [], A = null, B = null, loop = false;
   v.preservesPitch = true; v.webkitPreservesPitch = true;     // slowdown keeps the pitch
   call('flags_list').then((fl) => { if (fl.find((f) => f.flag_name === 'experimental_compact_player' && f.enabled)) document.body.classList.add('compact'); else document.body.classList.remove('compact'); }).catch(() => {});

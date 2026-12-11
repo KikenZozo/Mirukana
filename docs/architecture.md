@@ -88,7 +88,13 @@ Implémentation : `core::stream_filters::source_view` (champ `engine` de chaque 
   refusées (DNS rebinding). `Range` : `bytes=a-b`, `bytes=a-`, `bytes=-n`, 206 + `Content-Range`, 416 hors du fichier, `HEAD`.
   Le serveur HTTP intégré à `librqbit` n'est volontairement **pas** utilisé : sa route de streaming ne comprend que `bytes=N-` et répond
   `200` + fichier entier à `bytes=0-1`, la sonde de WebKit (WebKitGTK, WKWebView).
-* **Disque** : les pièces téléchargées restent dans `app_cache_dir()/sources` ; aucun nettoyage automatique pour l'instant.
+* **Disque — rien ne reste** : les pièces d'une source sont écrites dans `app_cache_dir()/sources` **seulement le temps de la lecture**
+  (le fichier choisi, et lui seul, s'y accumule au fil du visionnage ; c'est ce qui permet d'avancer et de reculer).
+  Elles sont supprimées : (1) quand l'utilisateur quitte le lecteur (bouton Retour, autre écran, changement de profil, fermeture de la
+  fenêtre) → commande `stop_torrent` ; (2) quand il ouvre une autre source, une fois la nouvelle prête (`retain_only` : une seule source
+  sur le disque à la fois) ; (3) **au lancement de l'application**, pour tout reste d'une exécution précédente (plantage, arrêt forcé) :
+  `clear_dir` vide ce dossier (sans suivre les liens symboliques), disque local uniquement, aucun réseau. Pendant la lecture, l'espace
+  utilisé peut atteindre la taille du fichier lu (un épisode) ; il n'y a pas de plafond ni de tampon circulaire.
 * **Tests** (hors ligne, sans Internet) : `cargo test -p immersion-torrent` — un pair `librqbit` en boucle locale sert un torrent de deux fichiers ;
   on vérifie magnet → métadonnées → fichier → 200 / 206 / 416 / HEAD / Host refusé, et la chaîne complète depuis un addon mock
   (`tests/addon_chain.rs`). L'analyse des réponses d'addon est testée dans `crates/addon-protocol/tests/hash_sources.rs`.
@@ -107,7 +113,7 @@ Objectif : que `core` tourne un jour en WebAssembly. **Rien n'est construit pour
 | **`immersion-core`** | Toute la logique métier (stockage via `StorageBackend`, HTTP via `HttpClient`, horloge via `Clock`) | platform, addon-protocol, licensing, serde, regex, sha2, flate2, encoding_rs — **ni rusqlite, ni reqwest, ni tauri, ni tokio, ni walkdir** |
 | **`immersion-commands`** | **La couche de commandes** : `App::invoke(command, json) -> json` (routage, sérialisation, erreurs, garde 1 Mio), partagée par le desktop et le web. `LicenseStorage` (jeton de licence) | core, platform, addon-protocol, licensing — **aucune dépendance à Tauri, rusqlite, reqwest, tokio** |
 | `immersion-native` | `boot`/`AppState` (= `App` + dossier de données), store de licence chiffré (fichier), parcours de dossiers, conversion d'un dictionnaire SQLite hérité | commands, core, platform(native), licensing(native), walkdir, rand, rusqlite |
-| `app-tauri` | Une commande générique `invoke` qui **délègue** à `immersion-commands`, plus les commandes qui exigent une boîte de dialogue, le système de fichiers ou le moteur local (`library_choose_folder`, `dictionary_import`, `update_*`, `play_torrent`) ; `TauriEventSink` | commands, native, platform(native), immersion-torrent |
+| `app-tauri` | Une commande générique `invoke` qui **délègue** à `immersion-commands`, plus les commandes qui exigent une boîte de dialogue, le système de fichiers ou le moteur local (`library_choose_folder`, `dictionary_import`, `update_*`, `play_torrent`, `stop_torrent`) ; `TauriEventSink` | commands, native, platform(native), immersion-torrent |
 | `immersion-torrent` | Moteur local de lecture des sources `infoHash` (desktop seulement) : session `librqbit` + serveur HTTP de boucle locale | librqbit, axum, tokio |
 | **`immersion-web`** | **Liaisons wasm-bindgen** : `init_core(config)`, `invoke(command, json)` + exports de diagnostic. Aucune UI. Vide hors `wasm32` | commands, core, platform(wasm) |
 

@@ -31,7 +31,7 @@ fn files_in(dir: &str, ext: &[&str]) -> Vec<String> {
     out
 }
 
-/// Everything a user can read. The only technical identifier allowed to contain the word is the IPC command name.
+/// Everything a user can read. The only technical identifiers allowed to contain the word are the two IPC command names.
 fn user_facing() -> Vec<String> {
     let mut v: Vec<String> = ["README.md", "docs/CGU.md", "docs/web-getting-started.md", "docs/web-limitations.md", "docs/feature-gates.md"].iter().map(|s| s.to_string()).collect();
     v.extend(files_in("frontend", &["js", "html", "css"]));
@@ -44,7 +44,7 @@ fn no_user_facing_text_names_an_addon_or_the_engine() {
     let files = user_facing();
     assert!(files.len() >= 8, "the scan must find the UI files: {files:?}");
     for f in files {
-        let text = read(&f).to_lowercase().replace("play_torrent", "");
+        let text = read(&f).to_lowercase().replace("play_torrent", "").replace("stop_torrent", "");
         for word in ["torrentio", "torrent"] {
             assert!(!text.contains(word), "{f} mentions `{word}`");
         }
