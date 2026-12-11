@@ -610,7 +610,23 @@ impl App {
             }
             "dictionary_lookup" => match self.dictionary().await? {
                 None => Ok(json!({ "installed": false, "entry": null })),
-                Some(d) => self.ok(json!({ "installed": true, "entry": d.lookup_at(&a.str("text")?, a.opt_u32("charIdx").unwrap_or(0) as usize).await.map_err(e)? })),
+                // an installation from an older version: its data has no pitch accent and one entry per word
+                Some(d) if !d.is_current() => Ok(json!({ "installed": true, "outdated": true, "entry": null, "entries": [] })),
+                Some(d) => {
+                    let text = a.str("text")?;
+                    let idx = a.opt_u32("charIdx").unwrap_or(0) as usize;
+                    // `start`/`end` pick one of the alternatives the previous answer offered
+                    let span = match (a.opt_u32("start"), a.opt_u32("end")) {
+                        (Some(s), Some(en)) if s < en => Some((s as usize, en as usize)),
+                        _ => None,
+                    };
+                    let l = d.lookup(&text, idx, span).await.map_err(e)?;
+                    let entry = match (&l.token, l.entries.first()) {
+                        (Some(t), Some(first)) => Some(dictionary::legacy(first, &t.surface)),
+                        _ => None,
+                    };
+                    self.ok(json!({ "installed": true, "outdated": false, "token": l.token, "entries": l.entries, "alternatives": l.alternatives, "entry": entry }))
+                }
             },
             "sentence_analysis" => {
                 // locked users get the lock before anything else, even without a dictionary

@@ -19,6 +19,7 @@ pub mod addons;
 pub mod anilist;
 pub mod anki;
 pub mod cloud;
+pub mod deinflect;
 pub mod dict_install;
 pub mod dictionary;
 pub mod error;

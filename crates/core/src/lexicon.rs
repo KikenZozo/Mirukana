@@ -26,33 +26,6 @@ pub struct LexiconError(pub String);
 #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 pub trait Lexicon: SendSync {
-    /// Exact lookup of a dictionary form.
+    /// Exact lookup of a dictionary form: the best entry for it.
     async fn lookup_exact(&self, term: &str) -> Result<Option<DictEntry>, LexiconError>;
-
-    /// Longest dictionary word starting at character `char_idx` of `text` (up to 12 characters).
-    /// An inflected verb or i-adjective is matched through its dictionary form (食べたい → 食べる).
-    async fn lookup_at(&self, text: &str, char_idx: usize) -> Result<Option<DictEntry>, LexiconError> {
-        let chars: Vec<char> = text.chars().collect();
-        if char_idx >= chars.len() {
-            return Ok(None);
-        }
-        let max = (chars.len() - char_idx).min(12);
-        for len in (1..=max).rev() {
-            let cand: String = chars[char_idx..char_idx + len].iter().collect();
-            if let Some(e) = self.lookup_exact(&cand).await? {
-                return Ok(Some(e));
-            }
-            if len >= 2 {
-                for base in crate::grammar::deconjugate(&cand) {
-                    if let Some(mut e) = self.lookup_exact(&base).await? {
-                        if e.pos.split(',').any(|p| p.starts_with('v') || p.starts_with("adj")) {
-                            e.matched = cand.clone();
-                            return Ok(Some(e));
-                        }
-                    }
-                }
-            }
-        }
-        Ok(None)
-    }
 }
