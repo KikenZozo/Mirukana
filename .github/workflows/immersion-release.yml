@@ -150,6 +150,30 @@ jobs:
           name: installers-${{ matrix.os }}
           path: dryrun/*
 
+  # A separate program (never bundled with the installers above): the user runs it and adds its address in the Addons screen.
+  addon-nyaa:
+    if: github.event_name != 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, file: nyaa-addon }
+          - { os: windows-latest, file: nyaa-addon.exe }
+          - { os: macos-latest, file: nyaa-addon }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - run: cargo test -p nyaa-addon
+      - run: cargo build --release -p nyaa-addon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nyaa-addon-${{ matrix.os }}
+          path: target/release/${{ matrix.file }}
+
   checksums:
     if: github.event_name == 'push'
     needs: build

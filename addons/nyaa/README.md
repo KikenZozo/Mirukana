@@ -8,7 +8,7 @@ cargo run --release -p nyaa-addon          # écoute sur http://127.0.0.1:7010
 # puis dans l'application : Addons → http://127.0.0.1:7010/manifest.json
 ```
 
-(Sans Rust : l'exécutable `nyaa-addon` est produit par le workflow « Immersion — addon Nyaa » sous forme d'artefact ; lance-le tel quel.)
+(Sans Rust : l'exécutable `nyaa-addon` est produit par le workflow « Immersion — release installers » (job `addon-nyaa`, artefact `nyaa-addon-…`) ; lance-le tel quel.)
 
 ## Ce qu'il fait
 Pour un épisode demandé par l'application (`anilist:<id>:<épisode>`) :
