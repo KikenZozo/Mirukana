@@ -100,24 +100,26 @@ async function detail(m) {
     <h1>${esc(m.title_native || m.title_romaji)}</h1>
     <p class="dim">${esc(m.title_romaji)} · ${m.year ?? '—'} · ${esc(m.format)} · JLPT estimé ${esc(m.jlpt.level)} (heuristique)</p>
     <p>${esc(m.description).replace(/&lt;br&gt;/g, ' ')}</p>
-    <div class="row"><button id="watch">Regarder</button></div><div id="streams"></div>`;
+    <div class="row">${episodePicker(m)}<button id="watch">Regarder</button></div><div id="streams"></div>`;
   document.getElementById('back').onclick = discover;
   document.getElementById('watch').onclick = async () => {
     const box = document.getElementById('streams');
+    const episode = chosenEpisode(m);
+    if (episode === false) { box.innerHTML = `<p class="err">Numéro d’épisode invalide${m.episodes ? ` (1 à ${m.episodes})` : ''}.</p>`; return; }
     box.innerHTML = '<p class="dim">Interrogation des addons installés…</p>';
     let filter = { min_resolution: null, codec: null, sub_lang: null, direct_only: false, sort: 'quality' };
     let showAll = false;
-    const subs = await call('anime_subtitles', { anilistId: m.id }).catch(() => ({ items: [] }));
+    const subs = await call('anime_subtitles', { anilistId: m.id, episode }).catch(() => ({ items: [] }));
     const load = async () => {
       try {
-        const r = await call('anime_streams', { anilistId: m.id, filter });
+        const r = await call('anime_streams', { anilistId: m.id, episode, filter });
         if (r.queried === 0) {
           box.innerHTML = `<div class="panel">Aucun addon n’est installé, donc aucune source à proposer.
             Les addons sont des services tiers que vous choisissez vous-même. Voir l’écran « Addons ».</div>`;
           return;
         }
         const o = r.outcome;
-        box.innerHTML = filterPanel(filter, o.locked) + (r.partial ? `<p class="err">${r.failures.length} addon(s) n’ont pas répondu — résultats partiels.</p>` : '') +
+        box.innerHTML = filterPanel(filter, o.locked) + idMappingNote(r.id_mapping) + (r.partial ? `<p class="err">${r.failures.length} addon(s) n’ont pas répondu — résultats partiels.</p>` : '') +
           renderSources(o, { showAll, engine: inTauri });
         wireLocked();
         box.querySelectorAll('[data-f]').forEach((el) => (el.onchange = () => {
@@ -127,7 +129,7 @@ async function detail(m) {
           load();
         }));
         const t = document.getElementById('toggle-all'); if (t) t.onclick = () => { showAll = !showAll; load(); };
-        box.querySelectorAll('[data-play]').forEach((b) => b.addEventListener('click', () => openSource(o.all[+b.dataset.play], b, subs.items || [], m)));
+        box.querySelectorAll('[data-play]').forEach((b) => b.addEventListener('click', () => openSource(o.all[+b.dataset.play], b, subs.items || [], m, episode)));
       } catch (e) { box.innerHTML = `<p class="err">${esc(e)}</p>`; }
     };
     load();
@@ -137,7 +139,7 @@ async function detail(m) {
 /** A direct source opens at once. A source that only has a hash is opened by the desktop application's local engine,
  * which answers with the address of a local stream; finding the source can take a while, so the row says so and
  * a failure stays visible on the row (never a click that silently does nothing). */
-async function openSource(s, btn, subs, m) {
+async function openSource(s, btn, subs, m, episode) {
   let url = s.url;
   if (!url) {
     const label = btn.textContent;
@@ -150,7 +152,27 @@ async function openSource(s, btn, subs, m) {
     note.remove();
     streamOpen = true;
   }
-  player(url, subs, m);
+  player(url, subs, m, { episode });
+}
+
+/** A film has no episode to pick; a series is asked for one episode (the count is AniList's, absent while airing). */
+const isFilm = (m) => m.format === 'MOVIE' || m.episodes === 1;
+function episodePicker(m) {
+  if (isFilm(m)) return '';
+  return `<label>Épisode <input id="ep" type="number" min="1" ${m.episodes ? `max="${m.episodes}"` : ''} value="1" step="1" style="width:5em"></label>${m.episodes ? `<span class="dim">/ ${m.episodes}</span>` : ''}`;
+}
+/** `null` for a film, the episode number, or `false` when the field holds something unusable. */
+function chosenEpisode(m) {
+  if (isFilm(m)) return null;
+  const raw = document.getElementById('ep').value.trim();
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 && (!m.episodes || n <= m.episodes) ? n : false;
+}
+/** The addons are asked with the identifiers they understand. Without a correspondence, some may not answer: say so. */
+function idMappingNote(status) {
+  if (status === 'unknown') return '<p class="dim">Ce titre n’a pas de correspondance connue pour tous les addons : certains peuvent ne rien proposer.</p>';
+  if (typeof status === 'string' && status.startsWith('unavailable')) return '<p class="dim">Le service de correspondance des identifiants ne répond pas : certains addons peuvent ne rien proposer.</p>';
+  return '';
 }
 
 function filterPanel(f, locked) {
@@ -161,7 +183,7 @@ function filterPanel(f, locked) {
       <label>Codec <select data-f="codec">${opt('', f.codec, 'peu importe')}${['h264', 'h265', 'av1'].map((c) => opt(c, f.codec, c.toUpperCase())).join('')}</select></label>
       <label>Sous-titres <select data-f="sub_lang">${opt('', f.sub_lang, 'peu importe')}${['ja', 'en', 'fr'].map((c) => opt(c, f.sub_lang, c)).join('')}</select></label>
       <label><input type="checkbox" data-f="direct_only" ${f.direct_only ? 'checked' : ''}> URL directe uniquement</label>
-      <label>Tri <select data-f="sort">${opt('quality', f.sort, 'qualité')}${opt('size', f.sort, 'taille')}${opt('date', f.sort, 'date')}</select></label>
+      <label>Tri <select data-f="sort">${opt('quality', f.sort, 'qualité')}${opt('seeders', f.sort, 'seeders')}${opt('size', f.sort, 'taille')}${opt('date', f.sort, 'date')}</select></label>
     </div></div>`;
 }
 
@@ -322,6 +344,7 @@ function player(src, subs, meta, local = {}) {
     const f = e.target.files[0]; if (!f) return;
     cues = await call('subtitles_parse', { text: await f.text() }).catch(() => []);
   };
+  if (jp.length) { document.getElementById('js').value = '0'; load(); }   // Japanese subtitles on from the start
   v.play().catch(() => {});
 }
 

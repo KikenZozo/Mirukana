@@ -2,7 +2,11 @@
 export const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 const meta = (m) => [m.resolution ? `${m.resolution}p` : null, m.codec ? m.codec.toUpperCase() : null,
-  m.size ? `${(m.size / 1e9).toFixed(1)} Go` : null].filter(Boolean).join(' · ');
+  m.size ? `${(m.size / 1e9).toFixed(1)} Go` : null,
+  Number.isInteger(m.seeders) ? `${m.seeders} seeder${m.seeders > 1 ? 's' : ''}` : null].filter(Boolean).join(' · ');
+
+/** A source nobody shares cannot start: say so instead of leaving a button that waits a minute for nothing. */
+const dead = (m) => m.seeders === 0;
 
 /**
  * `outcome` = { all, meta, views, shown, locked } as returned by `anime_streams`.
@@ -23,8 +27,9 @@ export function renderSources(outcome, { showAll = false, engine = false } = {})
         <span class="dim">${esc(v.label)}</span><span class="pill">${esc(v.addon_id)}</span>
         <div class="dim reason">${esc(v.disabled_reason)}</div></div>`;
     }
-    return `<div class="panel source${v.playable ? '' : ' engine'}" data-index="${i}"><button data-play="${i}">▶ Lire</button>
-      ${esc(v.label)}${info ? ` <span class="dim">(${esc(info)})</span>` : ''}<span class="pill">${esc(v.addon_id)}</span></div>`;
+    return `<div class="panel source${v.playable ? '' : ' engine'}${dead(m) ? ' nobody' : ''}" data-index="${i}"><button data-play="${i}">▶ Lire</button>
+      ${esc(v.label)}${info ? ` <span class="dim">(${esc(info)})</span>` : ''}<span class="pill">${esc(v.addon_id)}</span>
+      ${dead(m) && !v.playable ? '<div class="dim reason">Aucun seeder annoncé : cette source risque de ne pas démarrer.</div>' : ''}</div>`;
   }).join('');
   const toggle = hidden > 0 || showAll
     ? `<p><button id="toggle-all">${showAll ? 'Appliquer les filtres' : `Voir toutes les sources (${hidden} masquée${hidden > 1 ? 's' : ''})`}</button></p>` : '';

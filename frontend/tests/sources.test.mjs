@@ -56,3 +56,17 @@ test('labels are escaped', () => {
   const o = { ...outcome, views: [{ ...outcome.views[0], label: '<img onerror=x>' }, ...outcome.views.slice(1)] };
   assert.ok(!renderSources(o).includes('<img onerror'));
 });
+
+test('the number of seeders and the size are shown on each source', () => {
+  const o = { ...outcome, meta: [{ resolution: 1080, seeders: 42, size: 1.4e9 }, { resolution: 2160, seeders: 1 }, { resolution: 720 }] };
+  const html = renderSources(o, { engine: true });
+  assert.ok(html.includes('42 seeders') && html.includes('1.4 Go'));
+  assert.ok(html.includes('1 seeder') && !html.includes('1 seeders'));
+  assert.ok(!/undefined|null|NaN/.test(html), 'a missing number is not drawn');
+});
+
+test('a source with zero seeders is shown and warned about, not hidden', () => {
+  const o = { ...outcome, meta: [{ resolution: 1080, seeders: 0 }, {}, {}] , views: outcome.views.map((v, i) => (i === 0 ? { ...v, playable: false, engine: true } : v)) };
+  const html = renderSources(o, { engine: true });
+  assert.ok(html.includes('0 seeder') && html.includes('data-play="0"') && html.includes('risque de ne pas démarrer'));
+});
