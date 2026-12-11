@@ -1,5 +1,6 @@
 import { call, mediaSrc, inTauri } from './api.js';
 import { renderSources } from './sources.js';
+import { dictLanguagePicker, langNote, langName } from './langs.js';
 
 const $view = document.getElementById('view');
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -316,10 +317,17 @@ function player(src, subs, meta, local = {}) {
       const lk = await call('dictionary_lookup', { text: box._text, charIdx: +s.dataset.i });
       const r = lk.entry;
       dict.hidden = false;
-      dict.innerHTML = r ? `<strong>${esc(r.expression)}</strong> 【${esc(r.reading)}】<ul>${r.glosses.slice(0, 5).map((g) => `<li>${esc(g)}</li>`).join('')}</ul><button id="savew">＋ Sauvegarder le mot</button> <span id="saved" class="good"></span>`
+      const dl = r ? await call('dict_langs_get').catch(() => null) : null;
+      const chosen = dl?.selected?.[0] || 'eng';
+      dict.innerHTML = r ? `<strong>${esc(r.expression)}</strong> 【${esc(r.reading)}】<span class="pill" title="Langue de la définition">${esc(langName(r.langs?.[0] || chosen))}</span><ul>${r.glosses.slice(0, 5).map((g) => `<li>${esc(g)}</li>`).join('')}</ul>
+          ${r.langs ? `<div class="dim">${esc(langNote(r.langs, chosen))}</div>` : ''}
+          <div class="row" style="margin:6px 0 0">${dl && dl.available.length > 1 ? dictLanguagePicker(dl.available, dl.selected, { compact: true }) : ''}</div>
+          <button id="savew">＋ Sauvegarder le mot</button> <span id="saved" class="good"></span>`
         : lk.installed ? '<span class="dim">Aucune entrée pour ce mot (cliquez au début d’un mot).</span>'
         : `<span class="dim">Aucun dictionnaire importé. <button id="imp">Importer un dictionnaire…</button></span>`;
       const imp = document.getElementById('imp'); if (imp) imp.onclick = () => call('dictionary_import');
+      const dlang = document.getElementById('dlang');
+      if (dlang) dlang.onchange = async (ev2) => { await call('dict_langs_set', { langs: [ev2.target.value] }); s.click(); };   // same word, other language
       const an = document.createElement('div'); an.id = 'analysis'; dict.appendChild(an);
       if (lk.installed) call('sentence_analysis', { text: sentence, charIdx: +s.dataset.i }).then((a) => {
         an.innerHTML = `<hr><div class="dim">Phrase analysée <span class="badge">Bêta</span></div><div class="sent">${a.tokens.map((t, i) => `<span class="tok ${i === a.clicked_token ? 'hit' : ''}" title="${esc(t.pos)}${t.gloss ? ' — ' + esc(t.gloss) : ''}">${t.reading && t.surface !== t.reading ? `<ruby>${esc(t.surface)}<rt>${esc(t.reading)}</rt></ruby>` : esc(t.surface)}</span>`).join('')}</div>
@@ -440,12 +448,18 @@ async function dictionaryPanel(target) {
   const d = await call('dict_status');
   target.innerHTML = `<h2>Dictionnaire japonais</h2>
     ${d.installed ? `<div class="panel">Installé — version ${esc(d.installed.version)} (${d.installed.entries || '?'} entrées). Fonctionne hors ligne.
+        <div class="row" style="margin-top:8px" id="dlangbox"></div>
         <div class="row" style="margin-top:8px"><button id="dcheck">Vérifier les mises à jour</button><span id="dmsg" class="dim"></span></div></div>`
-      : `<div class="panel">Aucun dictionnaire installé. Dictionnaire japonais-français/anglais basé sur JMdict (licence CC BY-SA).
-        Téléchargement unique (~9 Mo), depuis le serveur du projet, uniquement si vous cliquez.
+      : `<div class="panel">Aucun dictionnaire installé. Dictionnaire japonais multilingue (anglais, français, allemand, russe, espagnol…) basé sur JMdict (licence CC BY-SA).
+        Téléchargement unique, depuis le serveur du projet, uniquement si vous cliquez.
         <div class="row" style="margin-top:8px"><button id="dget">Télécharger</button><button id="dcustom">Importer un dictionnaire personnalisé…</button><span id="dmsg" class="dim"></span></div></div>`}
     <p class="dim">${esc(d.attribution)}</p>`;
   const msg = (t, cls = 'dim') => { const m = document.getElementById('dmsg'); m.className = cls; m.textContent = t; };
+  const lbox = document.getElementById('dlangbox');
+  if (lbox) call('dict_langs_get').then((l) => {
+    lbox.innerHTML = dictLanguagePicker(l.available, l.selected);
+    document.getElementById('dlang').onchange = async (ev) => { await call('dict_langs_set', { langs: [ev.target.value] }); };
+  }).catch(() => {});
   const get = document.getElementById('dget');
   if (get) get.onclick = async () => {
     try {

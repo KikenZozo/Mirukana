@@ -46,7 +46,7 @@ pub async fn import_file(src: &Path, db: &dyn StorageBackend) -> Result<Installe
         items.sort_by(|a, b| a.0.cmp(&b.0));
         (items, seqs.len())
     };
-    let info = InstalledDict { version: "personnalisé".into(), license: "—".into(), entries };
+    let info = InstalledDict { version: "personnalisé".into(), license: "—".into(), entries, languages: vec!["eng".into()] };
     db.delete_prefix("dict_meta", "").await.map_err(|e| e.to_string())?;
     db.delete_prefix("dict_terms", "").await.map_err(|e| e.to_string())?;
     db.put_many("dict_terms", &items).await.map_err(|e| e.to_string())?;

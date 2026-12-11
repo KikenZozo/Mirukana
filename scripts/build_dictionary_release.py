@@ -4,7 +4,8 @@
 usage: build_dictionary_release.py <jmdict-simplified.json> <version e.g. 2026-11-30> <base_url> <out_dir>
 
 Input: a file in the `jmdict-simplified` JSON layout (https://github.com/scriptin/jmdict-simplified, derived from
-JMdict, CC BY-SA 4.0). The application only needs ids, kanji/kana forms, part of speech and glosses, so everything else
+JMdict, CC BY-SA 4.0). Use the **multi-language** file (`jmdict-all`, not `jmdict-eng`): the application keeps the glosses
+of every language and lets the user choose which one is displayed; the languages present are listed in `manifest.json`. The application only needs ids, kanji/kana forms, part of speech and glosses, so everything else
 is dropped, then the JSON is gzip-compressed (the download is ~1/10 of the original).
 Output: out_dir/jmdict.json.gz, out_dir/manifest.json (sha256 OF THE DOWNLOADED FILE, size, version, licence, compression)
 and out_dir/ATTRIBUTION.txt. Upload them to the release `dictionary` of this repository.

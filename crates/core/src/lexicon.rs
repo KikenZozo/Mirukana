@@ -12,6 +12,9 @@ pub struct DictEntry {
     pub is_common: bool,
     pub pos: String,
     pub glosses: Vec<String>,
+    /// Languages the glosses are written in (JMdict codes), in the order of the senses. Usually one; more when a sense
+    /// had no gloss in the preferred language and fell back to another.
+    pub langs: Vec<String>,
     /// The part of the text that matched.
     pub matched: String,
 }

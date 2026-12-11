@@ -16,7 +16,7 @@ use immersion_core::addons::AddonManager;
 use immersion_core::anilist::{apply_filter, Catalog, Filter};
 use immersion_core::cloud::CloudSettings;
 use immersion_core::dict_install::{self, DictError};
-use immersion_core::dictionary::Dictionary;
+use immersion_core::dictionary::{self, Dictionary};
 use immersion_core::flashcards::{Flashcard, Flashcards};
 use immersion_core::goals::{Goal, GoalKind, Goals, Period};
 use immersion_core::idmap::{self, IdMap, Mapping};
@@ -189,7 +189,17 @@ impl App {
 
     /// The installed dictionary, if any (opened on demand: nothing is held in memory).
     pub async fn dictionary(&self) -> Result<Option<Dictionary>, String> {
-        Dictionary::open(self.dictionary_db.clone()).await.map_err(e)
+        let langs = self.dict_langs().await;
+        Ok(Dictionary::open(self.dictionary_db.clone()).await.map_err(e)?.map(|d| d.with_languages(&langs)))
+    }
+
+    /// Display languages of the dictionary for the active profile, in order of preference (default: English).
+    pub async fn dict_langs(&self) -> Vec<String> {
+        let stored = self.profiles.get_pref(self.active_profile().await, "dict_langs").await.ok().flatten();
+        stored
+            .map(|s| s.split(',').map(String::from).collect::<Vec<_>>())
+            .and_then(|l| dictionary::normalize_langs(&l).ok())
+            .unwrap_or_else(|| vec![dictionary::FALLBACK_LANG.to_string()])
     }
 
     fn ok<T: serde::Serialize>(&self, v: T) -> Res {
@@ -471,6 +481,18 @@ impl App {
                 let text = a.str("json")?;
                 let info = dict_install::import_jmdict(text.as_bytes(), &*self.dictionary_db, &a.opt_str("version").unwrap_or_else(|| "personnalisé".into()), "—").await.map_err(friendly)?;
                 self.ok(info)
+            }
+            "dict_langs_get" => {
+                let installed = dict_install::installed(&*self.dictionary_db).await;
+                // an installation from before several languages were kept holds English only
+                let available = installed.map(|i| if i.languages.is_empty() { vec!["eng".to_string()] } else { i.languages }).unwrap_or_default();
+                self.ok(json!({ "selected": self.dict_langs().await, "available": available, "max": dictionary::MAX_LANGS }))
+            }
+            "dict_langs_set" => {
+                let langs: Vec<String> = a.de("langs")?;
+                let langs = dictionary::normalize_langs(&langs)?;
+                self.profiles.set_pref(self.active_profile().await, "dict_langs", &langs.join(",")).await.map_err(e)?;
+                self.ok(json!({ "selected": langs }))
             }
             "dictionary_lookup" => match self.dictionary().await? {
                 None => Ok(json!({ "installed": false, "entry": null })),

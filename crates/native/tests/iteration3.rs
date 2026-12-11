@@ -179,7 +179,12 @@ async fn first_launch_without_dictionary_then_one_click_install_then_offline_sea
     let d = Dictionary::open(app.db.clone()).await.unwrap().expect("installed");
     let e = d.lookup_at("私は日本語を話す", 2).await.unwrap().expect("found offline");
     assert_eq!((e.expression.as_str(), e.reading.as_str()), ("日本語", "にほんご"));
-    assert!(e.glosses.iter().any(|g| g.contains("Japanese")) && e.glosses.iter().any(|g| g.contains("japonais")));
+    // English unless another language is chosen; each language is kept, none is lost to the others
+    assert!(e.glosses.iter().any(|g| g.contains("Japanese")) && !e.glosses.iter().any(|g| g.contains("japonais")));
+    let fr = Dictionary::open(app.db.clone()).await.unwrap().unwrap().with_languages(&["fre".to_string()]);
+    let e = fr.lookup_at("私は日本語を話す", 2).await.unwrap().unwrap();
+    assert!(e.glosses.iter().any(|g| g.contains("japonais")) && !e.glosses.iter().any(|g| g.contains("Japanese")), "{:?}", e.glosses);
+    assert_eq!(dict_install::installed(&*app.db).await.unwrap().languages, vec!["eng", "fre"]);
     assert_eq!(dict_install::installed(&*app.db).await.unwrap().version, "2027-01-01");
     assert!(dict_install::ATTRIBUTION.contains("CC BY-SA 4.0") && dict_install::ATTRIBUTION.contains("Electronic Dictionary Research"));
     // basic feature: works without any licence (C3)

@@ -54,6 +54,10 @@ pub struct InstalledDict {
     pub version: String,
     pub license: String,
     pub entries: usize,
+    /// Gloss languages present in the installed data (JMdict codes: `eng`, `fre`, `ger`…). Empty for a dictionary
+    /// installed before several languages were kept: it holds English only.
+    #[serde(default)]
+    pub languages: Vec<String>,
 }
 
 /// True when `manifest` is a different (newer) version than the installed one.
@@ -64,7 +68,16 @@ pub async fn installed(db: &dyn StorageBackend) -> Option<InstalledDict> {
 }
 
 pub fn update_available(installed: &InstalledDict, manifest: &DictManifest) -> bool {
-    installed.version != manifest.version && manifest.version > installed.version
+    (installed.version != manifest.version && manifest.version > installed.version)
+        // same version, but the published data has languages this installation lacks (offered, never forced)
+        || manifest.languages.iter().any(|l| !installed.has_language(l))
+}
+
+impl InstalledDict {
+    /// An installation from before several languages were kept (`languages` empty) holds English only.
+    pub fn has_language(&self, lang: &str) -> bool {
+        if self.languages.is_empty() { lang == "eng" } else { self.languages.iter().any(|l| l == lang) }
+    }
 }
 
 fn check_url(u: &str) -> Result<(), DictError> {
@@ -128,6 +141,8 @@ struct Row {
     pos: String,
     senses: String,
     terms: Vec<String>,
+    /// Languages of the glosses of this entry.
+    langs: Vec<String>,
 }
 
 fn row_of(w: &serde_json::Value) -> Option<Row> {
@@ -136,19 +151,32 @@ fn row_of(w: &serde_json::Value) -> Option<Row> {
     let reading = *kana.first()?;
     let headword = kanji.first().copied().unwrap_or(reading);
     let common = w["kanji"].as_array().into_iter().chain(w["kana"].as_array()).flatten().any(|x| x["common"] == true);
+    // one object per sense, glosses kept **per language** (`{"l":{"eng":[…],"fre":[…]}}`): the language shown is chosen at
+    // lookup time, so changing it never needs a re-install. A gloss without `lang` is English (the jmdict-simplified default).
+    let mut langs: Vec<String> = Vec::new();
     let senses: Vec<serde_json::Value> = w["sense"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|s| {
-            let g: Vec<&str> = s["gloss"].as_array().into_iter().flatten().filter_map(|g| g["text"].as_str()).collect();
-            serde_json::json!({ "glosses": g })
+            let mut by_lang: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
+            for g in s["gloss"].as_array().into_iter().flatten() {
+                if let Some(text) = g["text"].as_str() {
+                    by_lang.entry(g["lang"].as_str().unwrap_or("eng")).or_default().push(text);
+                }
+            }
+            for l in by_lang.keys() {
+                if !langs.iter().any(|x| x == l) {
+                    langs.push((*l).to_string());
+                }
+            }
+            serde_json::json!({ "l": by_lang })
         })
         .collect();
     let pos = w["sense"][0]["partOfSpeech"].as_array().map(|p| p.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(",")).unwrap_or_default();
     let mut terms: Vec<String> = kanji.iter().chain(kana.iter()).map(|t| t.to_string()).collect();
     terms.dedup();
-    Some(Row { headword: headword.to_string(), reading: reading.to_string(), common, pos, senses: serde_json::Value::Array(senses).to_string(), terms })
+    Some(Row { headword: headword.to_string(), reading: reading.to_string(), common, pos, senses: serde_json::Value::Array(senses).to_string(), terms, langs })
 }
 
 struct WordsVisitor<'a>(&'a mut Vec<Row>);
@@ -224,7 +252,8 @@ pub async fn import_jmdict<R: std::io::Read>(reader: R, target: &dyn StorageBack
         items.push((term.to_string(), serde_json::json!({ "e": r.headword, "r": r.reading, "c": r.common, "p": r.pos, "s": r.senses })));
     }
     items.sort_by(|a, b| a.0.cmp(&b.0));
-    let info = InstalledDict { version: version.to_string(), license: license.to_string(), entries: rows.len() };
+    let languages: Vec<String> = rows.iter().flat_map(|r| r.langs.iter().cloned()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let info = InstalledDict { version: version.to_string(), license: license.to_string(), entries: rows.len(), languages };
     // parsing succeeded: only now replace the previous dictionary
     target.delete_prefix("dict_meta", "").await.map_err(db)?;
     target.delete_prefix("dict_terms", "").await.map_err(db)?;

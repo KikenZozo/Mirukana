@@ -23,7 +23,7 @@ cargo build -p app-tauri --features custom-protocol,dev-keys
 scripts/check_wasm_purity.sh                                   # core reste portable
 cargo check -p immersion-core --target wasm32-unknown-unknown  # sans feature native
 cargo build -p immersion-core --target wasm32-unknown-unknown --release   # test de fumée : produit immersion_core.wasm (sans bindings)
-node --test frontend/tests/sources.test.mjs
+node --test frontend/tests/sources.test.mjs frontend/tests/langs.test.mjs
 scripts/test_build_keys.sh                                     # le build échoue sans clés
 scripts/run_e2e_ci.sh                                          # E2E (xvfb + tauri-driver)
 ```

@@ -216,7 +216,7 @@ Token `IMS1.<payload>.<sig>` signed Ed25519 **offline**; the app embeds only the
 ```bash
 cargo test --workspace --features app-tauri/dev-keys && cargo clippy --workspace --all-targets --features app-tauri/dev-keys -- -D warnings
 cargo build -p app-tauri --features custom-protocol,dev-keys   # dev only; release builds inject the keys (docs/release.md)
-node --test frontend/tests/sources.test.mjs      # UI rendering test (infoHash sources)
+node --test frontend/tests/sources.test.mjs frontend/tests/langs.test.mjs   # UI rendering tests (sources, dictionary languages)
 scripts/run_e2e_ci.sh                            # runtime E2E scenario (see docs/runtime-smoke-test.md)
 ```
 A binary built without `--features custom-protocol` does not embed the frontend (blank window).

@@ -246,3 +246,36 @@ async fn a_film_is_asked_without_an_episode_number() {
     assert_eq!(r["ids"], json!(["kitsu:7442", "anilist:7"]));
     assert_eq!(r["outcome"]["all"].as_array().unwrap().len(), 1);
 }
+
+// ---------- dictionary languages ----------
+
+#[tokio::test]
+async fn the_dictionary_is_shown_in_the_languages_the_user_chose_with_english_as_fallback() {
+    let (app, _d) = app().await;
+    let dict = r#"{"words":[{"id":1,"kanji":[{"common":true,"text":"学校"}],"kana":[{"text":"がっこう"}],"sense":[
+        {"partOfSpeech":["n"],"gloss":[{"lang":"eng","text":"school"},{"lang":"fre","text":"école"},{"lang":"ger","text":"Schule"}]},
+        {"partOfSpeech":["n"],"gloss":[{"lang":"eng","text":"educational institution"}]}]}]}"#;
+    let info = call(&app, "load_dictionary", json!({ "json": dict, "version": "t" })).await.unwrap();
+    assert_eq!(info["languages"], json!(["eng", "fre", "ger"]));
+
+    async fn lookup(app: &immersion_native::AppState) -> Value {
+        call(app, "dictionary_lookup", json!({ "text": "学校", "charIdx": 0 })).await.unwrap()["entry"].clone()
+    }
+    // nothing chosen: English
+    let langs = call(&app, "dict_langs_get", json!({})).await.unwrap();
+    assert_eq!((langs["selected"].clone(), langs["available"].clone()), (json!(["eng"]), json!(["eng", "fre", "ger"])));
+    assert_eq!(lookup(&app).await["glosses"], json!(["school", "educational institution"]));
+
+    // French first: the sense that has no French gloss falls back to English, and the UI is told which languages came
+    call(&app, "dict_langs_set", json!({ "langs": ["fre", "eng"] })).await.unwrap();
+    let e = lookup(&app).await;
+    assert_eq!(e["glosses"], json!(["école", "educational institution"]));
+    assert_eq!(e["langs"], json!(["fre", "eng"]));
+    call(&app, "dict_langs_set", json!({ "langs": ["ger"] })).await.unwrap();
+    assert_eq!(lookup(&app).await["glosses"], json!(["Schule", "educational institution"]));
+
+    // bad input is refused and changes nothing
+    assert!(call(&app, "dict_langs_set", json!({ "langs": ["français"] })).await.is_err());
+    assert!(call(&app, "dict_langs_set", json!({ "langs": [] })).await.is_err());
+    assert_eq!(call(&app, "dict_langs_get", json!({})).await.unwrap()["selected"], json!(["ger"]));
+}
