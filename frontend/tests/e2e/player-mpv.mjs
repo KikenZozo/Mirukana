@@ -17,6 +17,14 @@ const server = http.createServer((req, res) => {
 }).listen(0);
 const port = server.address().port;
 const browser = await chromium.launch();
+// The page player is the default (the video stays in the application window). mpv is the way out for a format the page cannot decode:
+// the stub makes the page player fail the way a browser does on an unsupported codec, then the user picks mpv.
+const toMpv = async (page) => {
+  await page.click('[data-play]'); await page.waitForSelector('#v');
+  await page.evaluate(() => document.getElementById('v').dispatchEvent(new Event('error')));
+  await page.waitForSelector('#fbmpv'); await page.click('#fbmpv');
+  await page.waitForSelector('#mpvinfo');
+};
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 
 async function session(mpvAvailable) {
@@ -72,8 +80,8 @@ async function session(mpvAvailable) {
 // ---- libmpv present
 {
   const { page, errors, calls } = await session(true);
-  await page.click('[data-play]');
-  await page.waitForSelector('#mpvinfo');
+  const _first = await page.$('#v');
+  await toMpv(page);
   const open = (await calls('mpv_open'))[0][1];
   ok(open.source === 'http://127.0.0.1:9/ep.mkv' && open.title.includes('épisode 3'), 'mpv_open gets the address and a title: ' + JSON.stringify(open));
   ok(!(await page.$('video')), 'no <video> element in mpv mode');
@@ -137,6 +145,9 @@ async function session(mpvAvailable) {
   await page.click('[data-play]');
   await page.waitForSelector('#v');
   ok((await calls('mpv_open')).length === 0, 'no mpv_open without libmpv');
+  await page.evaluate(() => document.getElementById('v').dispatchEvent(new Event('error')));
+  await page.waitForSelector('#fallback:not([hidden]) #fbback');
+  ok(!(await page.$('#fbmpv')) && (await page.textContent('#fallback')).includes('ne peut pas être lue'), 'without libmpv the page says the format is unsupported and offers another source, not mpv');
   ok(!(await page.$('#mpvinfo')), 'page player used');
   ok(errors.length === 0, 'no page error: ' + errors.join(' | '));
   await page.close();
@@ -144,7 +155,7 @@ async function session(mpvAvailable) {
 // ---- a video without Japanese subtitles: the page says so and offers the search, which only runs when asked
 {
   const { page, calls } = await session(true);
-  await page.click('[data-play]'); await page.waitForSelector('#mpvinfo');
+  await toMpv(page);
   await page.evaluate(() => __emit({ event: 'property', name: 'track-list', value: JSON.stringify([{ id: 1, type: 'sub', lang: 'eng', codec: 'subrip', selected: true }]) }));
   await page.waitForSelector('#jphint:not([hidden])', { timeout: 8000 });
   ok((await page.textContent('#jphint')).includes('Pas de sous-titres japonais'), 'the hint says there is no Japanese subtitle');

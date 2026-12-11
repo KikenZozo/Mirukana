@@ -39,7 +39,7 @@ await page.addInitScript(() => {
     anime_streams: (a) => ({ queried: 1, failures: [], partial: false, ids: ['kitsu:1:' + a.episode], id_mapping: 'unknown', outcome: { all: [{ url: '/t.webm' }], shown: [0], locked: false, meta: [{ resolution: 1080, seeders: 42, size: 1.4e9 }], views: [{ label: '1080p', addon_id: 'a', playable: true }] } }),
     subtitles_load: (a) => (a.secondaryUrl ? cues.map((c) => ({ ...c, secondary: 'Beau temps (piste)' })) : cues),
     flags_list: () => [], dict_status: () => ({ installed: { version: '1' } }), dict_langs_get: () => ({ selected: ['eng'], available: ['eng'], max: 5 }),
-    dictionary_lookup: () => ({ installed: true, entry: null }),
+    dictionary_lookup: () => ({ installed: true, entry: { expression: '今日', reading: 'きょう', glosses: ['today'], langs: ['eng'] } }), sentence_analysis: () => { throw 'supporter_feature:grammar_analysis'; },
     translate_prefs_get: () => ({ ...state }),
     translate_prefs_set: (a) => { for (const k of ['overlay', 'target', 'machine', 'auto']) if (k in a) state[k] = a[k]; if (a.machine === false) state.auto = false; return { ...state }; },
     translate_sentence: (a) => { if (!state.machine) throw 'machine translation is off'; if (a.text.includes('quota')) throw 'quota'; return { text: 'TR:' + a.text, cached: false }; },
@@ -54,10 +54,11 @@ await page.addInitScript(() => {
 });
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 await page.goto(`http://127.0.0.1:${port}/`);
-await page.waitForSelector('#optin'); await page.click('#optin'); await page.waitForSelector('.card'); await page.click('.card');
+await page.waitForSelector('#optin'); await page.click('#optin'); await page.waitForSelector('.card'); if (process.env.SHOT) { await page.setViewportSize({ width: 1280, height: 800 }); await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.SHOT}/discover.png` }); }
+await page.click('.card');
 ok(await page.isVisible('#ep'), 'episode picker shown for a series');
 await page.fill('#ep', '3'); await page.click('#watch');
-await page.waitForSelector('[data-play]');
+await page.waitForSelector('[data-play]'); if (process.env.SHOT) { await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.SHOT}/detail.png`, fullPage: true }); }
 const row = await page.textContent('.source');
 ok(row.includes('42 seeders') && row.includes('1.4 Go'), 'seeders and size on the source row: ' + row.replace(/\s+/g, ' ').trim());
 ok((await page.textContent('#streams')).includes('correspondance'), 'id mapping note shown');
@@ -68,6 +69,20 @@ await page.waitForSelector('#v');
 ok(await page.evaluate(() => document.getElementById('js').value === '0'), 'first Japanese track selected automatically');
 await page.waitForFunction(() => document.getElementById('subs').textContent.includes('今日'), null, { timeout: 8000 });
 ok(true, 'subtitle line displayed while playing');
+ok(await page.evaluate(() => !!document.querySelector('#stage #subs') && !!document.querySelector('#stage #dict') && !!document.querySelector('#stage video')), 'video, clickable subtitles and dictionary are one surface (inside the stage)');
+ok(!(await page.evaluate(() => window.__calls.some((c) => c[0] === 'mpv_open'))), 'the video plays in the application window, mpv is not opened');
+{ // click a word: the video pauses, the card opens over the picture; closing it resumes
+  await page.click('#subs .jp span[data-i="0"]'); await page.waitForSelector('#dict:not([hidden]) strong');
+  ok(await page.evaluate(() => document.getElementById('v').paused), 'clicking a subtitle pauses the picture');
+  ok((await page.textContent('#dict')).includes('今日') && (await page.textContent('#dict')).includes('today'), 'dictionary card shown in the player');
+  if (process.env.SHOT) {   // `SHOT=/dir node frontend/tests/e2e/player-page.mjs`: pictures of the player to look at
+    await page.setViewportSize({ width: 1280, height: 800 }); await page.waitForTimeout(500); await page.screenshot({ path: `${process.env.SHOT}/player-dict.png` });
+    await page.click('#dclose'); await page.click('#cc'); await page.waitForTimeout(500); await page.screenshot({ path: `${process.env.SHOT}/player-drawer.png` }); await page.click('#cc');
+    await page.click('#subs .jp span[data-i="0"]'); await page.waitForSelector('#dict:not([hidden]) strong');
+  }
+  await page.click('#dclose');
+  ok(await page.evaluate(() => document.getElementById('dict').hidden && !document.getElementById('v').paused), 'closing the card resumes playback');
+}
 // overlay off by default: nothing
 ok((await page.innerHTML('#tr')) === '', 'overlay off by default');
 console.log('state', await page.evaluate(() => { const v = document.getElementById('v'); return [v.currentTime, v.paused, v.ended, document.getElementById('subs').textContent]; })); await page.click('#trt');
@@ -94,7 +109,7 @@ ok((await page.innerHTML('#tr')).includes('&lt;好き&gt;'), 'automatic mode tra
 const sent = await page.evaluate(() => window.__calls.filter((c) => c[0] === 'translate_sentence').length);
 ok(sent === 2, 'exactly one request per sentence: ' + sent);
 // second-language track: used first, no request
-await page.selectOption('#os', '0');
+await page.click('#cc'); await page.selectOption('#os', '0');
 await page.waitForTimeout(800);
 await page.evaluate(() => { const v = document.getElementById('v'); v.currentTime = 0.5; });
 await page.waitForFunction(() => document.getElementById('tr').textContent.includes('Beau temps (piste)'), null, { timeout: 5000 });

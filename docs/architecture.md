@@ -31,6 +31,10 @@ addon streams via the addon's own URL straight into `<video>`.
 
 ## Lecteur vidéo
 **Deux lecteurs, un seul contrat : le lecteur reçoit une adresse ou un chemin et ne passe jamais par l'IPC.**
+Par défaut la vidéo se lit **dans la fenêtre de l'application** (lecteur `<video>` de la webview, n° 2 ci-dessous) : l'image, les sous-titres
+cliquables, le dictionnaire (une carte par-dessus l'image, y compris en plein écran) et les commandes forment une seule surface, comme un service de
+streaming. libmpv (n° 1) n'est **plus** le premier choix : il sert de secours quand la webview ne sait pas décoder le fichier (la page le dit et propose
+« Ouvrir dans mpv »), car il s'ouvre dans sa propre fenêtre.
 
 1. **libmpv (application de bureau, si libmpv est installé)** — crate `immersion-mpv`. mpv lit tout (MKV, HEVC, AV1, ASS complet via libass,
    toutes les pistes audio et de sous-titres, y compris **intégrées**). Il dessine dans **sa propre fenêtre native** (pas d'incrustation dans la

@@ -120,10 +120,12 @@ const val = (id) => document.getElementById(id).value.trim();
 
 async function detail(m) {
   $view.innerHTML = `<button id="back">← Retour</button>
-    <h1>${esc(m.title_native || m.title_romaji)}</h1>
-    <p class="dim">${esc(m.title_romaji)} · ${m.year ?? '—'} · ${esc(m.format)} · JLPT estimé ${esc(m.jlpt.level)} (heuristique)</p>
-    <p>${esc(m.description).replace(/&lt;br&gt;/g, ' ')}</p>
-    <div class="row">${episodePicker(m)}<button id="watch">Regarder</button></div><div id="streams"></div>`;
+    <div class="hero" style="--cover:url('${esc(m.cover_url)}')">
+      <img src="${esc(m.cover_url)}" alt="">
+      <div><h1>${esc(m.title_native || m.title_romaji)}</h1>
+      <p class="dim">${esc(m.title_romaji)} · ${m.year ?? '—'} · ${esc(m.format)} · JLPT estimé ${esc(m.jlpt.level)} (heuristique)</p>
+      <p>${esc(m.description).replace(/&lt;br&gt;/g, ' ')}</p>
+      <div class="row" style="margin:12px 0 0">${episodePicker(m)}<button id="watch">▶ Regarder</button></div></div></div><div id="streams"></div>`;
   document.getElementById('back').onclick = discover;
   document.getElementById('watch').onclick = async () => {
     const box = document.getElementById('streams');
@@ -175,11 +177,8 @@ async function openSource(s, btn, subs, m, episode) {
     note.remove();
     streamOpen = true;
   }
-  const title = `${m.title_native || m.title_romaji}${episode ? ` — épisode ${episode}` : ''}`;
-  const mpv = await openInMpv(url, title);
-  if (mpv === true) return player(url, subs, m, { episode, mpv: true });
+  // The video plays inside the application window. mpv (separate window) is only the way out for a format the page cannot decode.
   player(url, subs, m, { episode });
-  if (typeof mpv === 'string') document.getElementById('subs').insertAdjacentHTML('beforebegin', `<p class="dim">Lecteur mpv indisponible (${esc(mpv)}) : lecture avec le lecteur intégré.</p>`);
 }
 
 /** A film has no episode to pick; a series is asked for one episode (the count is AniList's, absent while airing). */
@@ -228,8 +227,7 @@ async function library() {
       : '<div class="empty">Aucun fichier. Choisissez un dossier contenant vos vidéos.</div>';
     document.querySelectorAll('#items button[data-i]').forEach((b) => b.addEventListener('click', async () => {
       const it = items[+b.dataset.i], local = { title: it.title_guess, episode: it.episode };
-      if ((await openInMpv(it.path, it.title_guess)) === true) return player(it.path, [], null, { ...local, mpv: true });
-      player(mediaSrc(it.path), [], null, local);
+      player(mediaSrc(it.path), [], null, { ...local, path: it.path });
     }));
   };
   document.getElementById('pick').onclick = async () => {
@@ -301,23 +299,54 @@ function player(src, subs, meta, local = {}) {
   const jp = subs.filter((s) => ['ja', 'jpn'].includes(s.lang));
   const other = subs.filter((s) => !['ja', 'jpn'].includes(s.lang));
   const mpvMode = !!local.mpv;
-  const stage = mpvMode
-    ? `<div class="stage mpvstage"><div class="panel" id="mpvinfo"><strong>Lecture dans la fenêtre mpv</strong> — tous les codecs, ASS complet, toutes les pistes.
+  const heading = meta ? `${meta.title_native || meta.title_romaji}${localEpisode ? ` — épisode ${localEpisode}` : ''}` : (localTitle || 'Lecture');
+  const rates = [0.5, 0.75, 0.9, 1, 1.25].map((r) => `<option ${r === 1 ? 'selected' : ''}>${r}</option>`).join('');
+  const jsOptions = `<option value="">Sous-titres JP</option>${jp.map((s, i) => `<option value="${i}">${esc(s.addon_id)} #${i + 1}</option>`).join('')}`;
+  const osOptions = `<option value="">2ᵉ langue</option>${other.map((s, i) => `<option value="${i}">${esc(s.lang)} (${esc(s.addon_id)})</option>`).join('')}`;
+  if (mpvMode) {
+    // mpv draws the picture in its own window; this page keeps the study tools.
+    $view.innerHTML = `<button id="back">← Retour</button>
+      <div class="stage mpvstage"><div class="panel" id="mpvinfo"><strong>Lecture dans la fenêtre mpv</strong> — tous les codecs, ASS complet, toutes les pistes.
         <span class="dim">Cette page garde les sous-titres cliquables, le dictionnaire, la traduction et la boucle A-B.</span>
         <div class="row" style="margin:8px 0 0"><button id="mpvpp" title="Lecture / pause">⏯</button><button id="mpvm10">−10 s</button><button id="mpvp10">+10 s</button><span id="mpvtime" class="dim"></span><span id="mpverr" class="err"></span></div></div>
-        <div id="tr" class="tr" aria-live="polite"></div></div>`
-    : `<div class="stage"><video id="v" src="${esc(src)}" controls preload="metadata"></video><div id="tr" class="tr" aria-live="polite"></div></div>`;
-  $view.innerHTML = `<button id="back">← Retour</button>
-    ${stage}<div id="subs"></div>
-    <div class="row" style="margin-top:10px">
-      <label>Vitesse <select id="rate">${[0.5,0.75,0.9,1,1.25].map((r) => `<option ${r === 1 ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
-      <button id="a">A</button><button id="b">B</button><button id="ab">Boucle A-B : off</button>
-      <select id="js"><option value="">Sous-titres JP</option>${jp.map((s, i) => `<option value="${i}">${esc(s.addon_id)} #${i + 1}</option>`).join('')}</select>
-      <select id="os"><option value="">2ᵉ langue</option>${other.map((s, i) => `<option value="${i}">${esc(s.lang)} (${esc(s.addon_id)})</option>`).join('')}</select>
-      <button id="file">Sous-titres locaux…</button><input id="localsub" type="file" accept=".srt,.vtt,.ass" hidden>
-      ${meta?.id ? '<button id="subonline">Sous-titres en ligne…</button>' : ''}
-      <button id="trt" aria-pressed="false">Traduction : off</button><button id="trs" title="Réglages de la traduction">⚙</button>
-    </div><div id="jphint" class="panel hint" hidden></div><div id="subpanel" class="panel" hidden></div><div id="trset" class="panel" hidden></div><div id="trconsent" class="panel" hidden></div><div id="dict" class="panel" hidden></div>`;
+        <div id="tr" class="tr" aria-live="polite"></div></div><div id="subs"></div>
+      <div class="row" style="margin-top:10px">
+        <label>Vitesse <select id="rate">${rates}</select></label>
+        <button id="a">A</button><button id="b">B</button><button id="ab">Boucle A-B : off</button>
+        <select id="js">${jsOptions}</select><select id="os">${osOptions}</select>
+        <button id="file">Sous-titres locaux…</button><input id="localsub" type="file" accept=".srt,.vtt,.ass" hidden>
+        ${meta?.id ? '<button id="subonline">Sous-titres en ligne…</button>' : ''}
+        <button id="trt" aria-pressed="false">Traduction : off</button><button id="trs" title="Réglages de la traduction">⚙</button>
+      </div><div id="jphint" class="panel hint" hidden></div><div id="subpanel" class="panel" hidden></div><div id="trset" class="panel" hidden></div><div id="trconsent" class="panel" hidden></div><div id="dict" class="panel" hidden></div>`;
+  } else {
+    // The picture, the clickable subtitles, the dictionary and the controls are one surface, like a streaming service.
+    $view.innerHTML = `<div class="theatre"><div class="stage" id="stage">
+        <video id="v" src="${esc(src)}" preload="metadata" playsinline></video>
+        <div class="topbar"><button id="back">← Retour</button><span class="ptitle">${esc(heading)}</span></div>
+        <div id="fallback" class="fallback" hidden></div>
+        <div id="subs"></div><div id="tr" class="tr" aria-live="polite"></div>
+        <div id="dict" class="dictpop" hidden></div>
+        <div id="jphint" class="overlaypanel hint" hidden></div><div id="trset" class="overlaypanel" hidden></div><div id="trconsent" class="overlaypanel" hidden></div>
+        <aside id="drawer" class="drawer" hidden>
+          <h3>Sous-titres</h3>
+          <label>Japonais<select id="js">${jsOptions}</select></label>
+          <label>2ᵉ langue<select id="os">${osOptions}</select></label>
+          <button id="file">Sous-titres locaux…</button><input id="localsub" type="file" accept=".srt,.vtt,.ass" hidden>
+          ${meta?.id ? '<button id="subonline">Sous-titres en ligne…</button>' : ''}
+          <div id="subpanel" class="panel" hidden></div>
+        </aside>
+        <div class="controls" id="controls"><input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Position">
+          <div class="crow">
+            <button id="pp" title="Lecture / pause (espace)">▶</button><button id="m10" title="−10 s">⟲ 10</button><button id="p10" title="+10 s">10 ⟳</button>
+            <span id="clock" class="clock">0:00 / 0:00</span><span class="spacer"></span>
+            <label>Vitesse <select id="rate">${rates}</select></label>
+            <button id="a" title="Début de la boucle">A</button><button id="b" title="Fin de la boucle">B</button><button id="ab">Boucle A-B : off</button>
+            <button id="trt" aria-pressed="false">Traduction : off</button><button id="trs" title="Réglages de la traduction">⚙</button>
+            <button id="cc" title="Sous-titres (C)">CC</button>
+            <input id="vol" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume"><button id="fs" title="Plein écran (F)">⛶</button>
+          </div></div>
+      </div></div>`;
+  }
   const v = mpvMode ? createMpvPlayer({ listen: listenMpv, call: (action, args) => (action === 'close' ? call('mpv_close') : call('mpv_control', { action, args })) }) : document.getElementById('v');
   const box = document.getElementById('subs'), dict = document.getElementById('dict');
   document.getElementById('back').onclick = () => { v.pause(); flush(true); if (mpvMode) v.close(); mpvOpen = false; releaseStream(); (meta ? discover : library)(); };
@@ -408,9 +437,10 @@ function player(src, subs, meta, local = {}) {
   trToggle.onclick = async () => { tr.enabled = !tr.enabled; trPaint(); tr.shown = ''; tr.draw(); call('translate_prefs_set', { overlay: tr.enabled }).catch(() => {}); };
   document.getElementById('trs').onclick = () => { const set = document.getElementById('trset'); set.hidden = !set.hidden; if (!set.hidden) trSettings(); };
   call('translate_prefs_get').then((p) => { tr.prefs = p; tr.enabled = !!p.overlay; trPaint(); tr.draw(); }).catch(() => {});
+  let resumeAfter = false;   // the picture was playing when a word was clicked: it goes on when the card is closed
   box.addEventListener('click', async (ev) => {
     const s = ev.target.closest('span[data-i]'); if (!s) return;
-    v.pause();
+    if (!v.paused) { resumeAfter = true; v.pause(); }
     const sentence = box._text;
     try {
       const lk = await call('dictionary_lookup', { text: box._text, charIdx: +s.dataset.i });
@@ -424,6 +454,8 @@ function player(src, subs, meta, local = {}) {
           <button id="savew">＋ Sauvegarder le mot</button> <span id="saved" class="good"></span>`
         : lk.installed ? '<span class="dim">Aucune entrée pour ce mot (cliquez au début d’un mot).</span>'
         : `<span class="dim">Aucun dictionnaire importé. <button id="imp">Importer un dictionnaire…</button></span>`;
+      dict.insertAdjacentHTML('afterbegin', '<button class="x" id="dclose" title="Fermer">✕</button>');
+      document.getElementById('dclose').onclick = () => { dict.hidden = true; if (resumeAfter) { resumeAfter = false; v.play(); } };
       const imp = document.getElementById('imp'); if (imp) imp.onclick = () => call('dictionary_import');
       const dlang = document.getElementById('dlang');
       if (dlang) dlang.onchange = async (ev2) => { await call('dict_langs_set', { langs: [ev2.target.value] }); s.click(); };   // same word, other language
@@ -471,6 +503,7 @@ function player(src, subs, meta, local = {}) {
     js.value = String(jp.length - 1); load();
   };
   if (subBtn) subBtn.onclick = async () => {
+    const dr = document.getElementById('drawer'); if (dr) dr.hidden = false;
     const panel = document.getElementById('subpanel');
     panel.hidden = false; panel.innerHTML = '<span class="dim">Recherche sur jimaku.cc et subtitles.ajatt.top…</span>';
     try {
@@ -534,7 +567,64 @@ function player(src, subs, meta, local = {}) {
     return;
   }
   if (jp.length) { document.getElementById('js').value = '0'; load(); } else jpHint();   // Japanese subtitles on from the start
+  pageControls();
   v.play().catch(() => {});
+  // ---- controls of the in-app player
+  function pageControls() {
+    const $ = (id) => document.getElementById(id);
+    const stage = $('stage'), pp = $('pp'), seek = $('seek'), clock = $('clock'), drawer = $('drawer');
+    const fmt = (t) => { t = Math.max(0, Math.floor(t || 0)); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60; return `${h ? h + ':' + String(m).padStart(2, '0') : m}:${String(sec).padStart(2, '0')}`; };
+    const paintPlay = () => { pp.textContent = v.paused ? '▶' : '⏸'; };
+    v.addEventListener('play', paintPlay); v.addEventListener('pause', paintPlay); paintPlay();
+    pp.onclick = () => (v.paused ? v.play() : v.pause());
+    v.addEventListener('click', () => pp.click());
+    $('m10').onclick = () => { v.currentTime = Math.max(0, v.currentTime - 10); };
+    $('p10').onclick = () => { v.currentTime = Math.min(v.duration || Infinity, v.currentTime + 10); };
+    const progress = () => {
+      const d = v.duration; if (!d || !isFinite(d)) { clock.textContent = `${fmt(v.currentTime)}`; return; }
+      const f = v.currentTime / d; seek.value = String(Math.round(f * 1000)); seek.style.setProperty('--p', `${f * 100}%`);
+      clock.textContent = `${fmt(v.currentTime)} / ${fmt(d)}`;
+    };
+    v.addEventListener('timeupdate', progress); v.addEventListener('loadedmetadata', progress); v.addEventListener('durationchange', progress);
+    seek.oninput = () => { if (v.duration) { v.currentTime = (seek.value / 1000) * v.duration; progress(); } };
+    $('vol').oninput = (e) => { v.volume = +e.target.value; };
+    $('fs').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen && stage.requestFullscreen());
+    $('cc').onclick = () => { drawer.hidden = !drawer.hidden; };
+    // the interface fades out while the picture plays and nobody touches the mouse
+    let idle;
+    const wake = () => { stage.classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => { if (!v.paused && drawer.hidden && dict.hidden) stage.classList.add('idle'); }, 2800); };
+    stage.addEventListener('mousemove', wake); stage.addEventListener('pointerdown', wake); v.addEventListener('pause', wake); v.addEventListener('play', wake); wake();
+    const onKey = (e) => {
+      if (!document.body.contains(v)) return document.removeEventListener('keydown', onKey);
+      if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName) && e.target.type !== 'range') return;
+      const k = e.key;
+      if (k === ' ') { e.preventDefault(); pp.click(); }
+      else if (k === 'ArrowLeft') v.currentTime = Math.max(0, v.currentTime - (e.shiftKey ? 10 : 5));
+      else if (k === 'ArrowRight') v.currentTime += e.shiftKey ? 10 : 5;
+      else if (k === 'f' || k === 'F') $('fs').click();
+      else if (k === 'c' || k === 'C') $('cc').click();
+      else if (k === 'Escape' && !dict.hidden) $('dclose')?.click();
+      wake();
+    };
+    document.addEventListener('keydown', onKey);
+    // a format the page cannot decode: say so and offer the way out instead of a black rectangle
+    v.addEventListener('error', async () => {
+      const fb = $('fallback'), code = v.error && v.error.code;
+      const mpvOk = await mpvReady();
+      fb.hidden = false;
+      fb.innerHTML = `<strong style="font-size:20px">Cette vidéo ne peut pas être lue dans le lecteur intégré.</strong>
+        <span class="dim">${code === 3 || code === 4 ? 'Son format (codec vidéo ou audio, souvent HEVC ou audio DTS) n’est pas pris en charge ici.' : esc((v.error && v.error.message) || 'Erreur de lecture.')}</span>
+        <div class="row" style="justify-content:center;margin:6px 0 0">${mpvOk ? '<button id="fbmpv">Ouvrir dans mpv (fenêtre séparée)</button>' : ''}<button id="fbback">Choisir une autre source</button></div>
+        ${mpvOk ? '' : '<span class="dim">Les versions H.264 / AAC (x264) se lisent partout ; le HEVC dépend de votre carte graphique.</span>'}<span id="fberr" class="err"></span>`;
+      $('fbback').onclick = () => $('back').click();
+      const go = $('fbmpv');
+      if (go) go.onclick = async () => {
+        const r = await openInMpv(local.path || src, heading);
+        if (r === true) player(src, subs, meta, { ...local, mpv: true }); else $('fberr').textContent = String(r || 'mpv indisponible');
+      };
+    });
+    $('back').addEventListener('click', () => { if (document.fullscreenElement) document.exitFullscreen(); });
+  }
 }
 
 const waitFor = async (f, ms) => { const end = Date.now() + ms; for (;;) { const r = f(); if (r || Date.now() > end) return r; await new Promise((ok) => setTimeout(ok, 100)); } };
