@@ -1,0 +1,107 @@
+name: Mirukana desktop — release (Windows x64, macOS Intel x86_64)
+
+# Manual run: builds the egui + libmpv application in desktop/ and attaches the archives to a DRAFT PRERELEASE.
+#   gh workflow run desktop-release.yml -f release_tag=mirukana-v5.0.0-rc1
+# Private build for personal use: no installer signing, no updater, no licence.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag of the draft prerelease to create or update (e.g. mirukana-v5.0.0-rc1)"
+        required: true
+  pull_request:
+    paths: ["desktop/**", ".github/workflows/desktop-release.yml"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { working-directory: desktop, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "${{ matrix.target }}" }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: desktop }
+      - name: Linux libraries
+        if: startsWith(matrix.os, 'ubuntu')
+        run: sudo apt-get update && sudo apt-get install -y libmpv-dev libgl1-mesa-dev libxkbcommon-dev libwayland-dev libx11-dev
+      - name: macOS libmpv (Homebrew, Intel)
+        if: startsWith(matrix.os, 'macos')
+        run: brew install mpv
+      - name: Tests (everything except the window itself)
+        run: cargo test --workspace --exclude mirukana --target ${{ matrix.target }}
+      - name: Build the application
+        run: cargo build --release -p mirukana --target ${{ matrix.target }}
+
+  package:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            name: Mirukana-win-x64
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            name: Mirukana-macos-intel
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { working-directory: desktop, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "${{ matrix.target }}" }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: desktop }
+      - name: Dictionary (JMdict + KANJIDIC2 + Kanjium)
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then choco install jq -y --no-progress || true; fi
+          bash scripts/build_dict.sh .
+      - name: Windows — LGPL libmpv
+        if: startsWith(matrix.os, 'windows')
+        shell: pwsh
+        run: ../scripts/fetch_libmpv_windows.ps1 -Out libmpv
+      - name: Package
+        env: { TARGET: "${{ matrix.target }}", NAME: "${{ matrix.name }}" }
+        run: bash scripts/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: desktop/dist/*
+          if-no-files-found: error
+
+  release:
+    needs: package
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Draft prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA" --title "$TAG" \
+              --notes "Mirukana (private build). Windows x64 and macOS Intel. macOS needs libmpv: brew install mpv. Unsigned."
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
