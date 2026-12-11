@@ -71,9 +71,13 @@ pub struct Stream {
 
 impl Stream {
     /// Key used to de-duplicate: `infoHash` + `fileIdx` for hash sources, the URL otherwise.
+    ///
+    /// An absent `fileIdx` means "the largest file" for the player, which is **not** the same source as `fileIdx: 0`
+    /// (in a pack the largest file is rarely the first one), so the two get different keys.
     pub fn dedup_key(&self) -> Option<String> {
         if let Some(h) = &self.info_hash {
-            return Some(format!("hash:{}:{}", h.to_lowercase(), self.file_idx.unwrap_or(0)));
+            let file = self.file_idx.map_or_else(|| "largest".to_string(), |i| i.to_string());
+            return Some(format!("hash:{}:{file}", h.to_lowercase()));
         }
         self.url.as_ref().map(|u| format!("url:{u}"))
     }

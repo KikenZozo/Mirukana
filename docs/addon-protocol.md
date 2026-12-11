@@ -76,7 +76,7 @@ All answers are `200` with JSON. **Unknown id → empty list, not an error.**
 * Optional hints (ignored when absent) let clients filter and sort: `size` (bytes), `published`
   (Unix seconds), `subLangs` (ISO 639 codes of subtitles shipped with the source). Resolution and
   codec are read from `name`/`title` (`1080p`, `HEVC`, `x264`, `AV1`, `4K`, …) — write them there.
-* Streams are de-duplicated across addons by `infoHash`+`fileIdx`, or by URL.
+* Streams are de-duplicated across addons by `infoHash`+`fileIdx` (hash compared case-insensitively; a missing `fileIdx`, i.e. "the largest file", is **not** the same source as `fileIdx: 0`), or by URL.
 * Malformed entries are dropped individually; they do not invalidate the others.
 
 ### `GET /subtitles/{type}/{id}.json` → `{ "subtitles": [Subtitle] }`

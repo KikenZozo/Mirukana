@@ -102,3 +102,26 @@ fn a_hash_source_survives_a_round_trip_through_the_ui_json() {
     let none: Stream = serde_json::from_value(response()["streams"][1].clone()).unwrap();
     assert!(serde_json::to_value(&none).unwrap().get("sources").is_none(), "an empty list is not serialised");
 }
+
+#[test]
+fn an_absent_file_idx_is_not_file_zero_when_de_duplicating() {
+    let mk = |idx: Option<u32>, hash: &str| Stream { info_hash: Some(hash.into()), file_idx: idx, ..Default::default() };
+    let key = |s: &Stream| s.dedup_key().unwrap();
+    assert_ne!(key(&mk(None, HASH_A)), key(&mk(Some(0), HASH_A)), "largest file != file 0");
+    assert_ne!(key(&mk(Some(0), HASH_A)), key(&mk(Some(1), HASH_A)));
+    assert_eq!(key(&mk(None, HASH_A)), key(&mk(None, &HASH_A.to_uppercase())), "hash case does not matter");
+    assert_eq!(key(&mk(Some(3), HASH_A)), key(&mk(Some(3), &HASH_A.to_uppercase())));
+    assert_ne!(key(&mk(None, HASH_A)), key(&mk(None, HASH_B)));
+}
+
+#[tokio::test]
+async fn the_aggregator_keeps_largest_file_and_file_zero_as_two_sources() {
+    let (x, y) = (MockServer::start().await, MockServer::start().await);
+    let one = |s: serde_json::Value| json!({ "streams": [s] });
+    Mock::given(method("GET")).and(path("/stream/movie/tt1.json")).respond_with(ResponseTemplate::new(200).set_body_json(one(json!({ "infoHash": HASH_A })))).mount(&x).await;
+    Mock::given(method("GET")).and(path("/stream/movie/tt1.json")).respond_with(ResponseTemplate::new(200).set_body_json(one(json!({ "infoHash": HASH_A, "fileIdx": 0 })))).mount(&y).await;
+    let addons = vec![addon(&x, "com.example.x").await, addon(&y, "com.example.y").await];
+    let tracker = HealthTracker::with_default_backoff(Arc::new(immersion_platform::SystemClock));
+    let r = aggregate_streams(&client(), &addons, &tracker, "movie", "tt1").await;
+    assert_eq!(r.items.len(), 2, "{:?}", r.items);
+}
