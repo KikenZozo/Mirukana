@@ -28,6 +28,7 @@ const mock = {
   translate_prefs_get: () => ({ overlay: false, target: 'fr', machine: false, auto: false, provider: 'MyMemory', max_bytes: 500 }),
   mpv_available: () => ({ available: false, reason: 'aperçu' }),
   jimaku_key_status: () => ({ has_key: false }),
+  local_subtitles: () => [],
   subtitle_sources_search: () => ({ items: [], notes: [] }),
   goals_progress: () => ({ locked: true, goals: [] }),
   flags_list: () => [{ flag_name: 'experimental_compact_player', description: 'Lecteur compact', enabled: false, experimental: true }],
@@ -41,7 +42,7 @@ const mock = {
 
 // Commands that need a native dialog / file system stay separate Tauri commands; every other command goes through the
 // single `invoke(command, json)` of the command layer (`immersion-commands`), which the web build exposes too.
-const NATIVE_ONLY = new Set(['library_choose_folder', 'dictionary_import', 'update_check', 'update_install', 'play_torrent', 'stop_torrent', 'mpv_available', 'mpv_open', 'mpv_control', 'mpv_close']);
+const NATIVE_ONLY = new Set(['library_choose_folder', 'dictionary_import', 'update_check', 'update_install', 'play_torrent', 'stop_torrent', 'local_subtitles', 'local_subtitle_read', 'subtitle_resync', 'mpv_available', 'mpv_open', 'mpv_control', 'mpv_close']);
 
 export async function call(cmd, args = {}) {
   if (globalThis.immersionInvoke && !NATIVE_ONLY.has(cmd)) return JSON.parse(await globalThis.immersionInvoke(cmd, JSON.stringify(args))); // web (WASM)

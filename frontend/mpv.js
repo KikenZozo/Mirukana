@@ -76,6 +76,7 @@ export function createMpvPlayer({ listen, call }) {
     line() { return st.text.trim() ? { primary: st.text.replace(/\n+/g, ' ').trim(), secondary: st.text2.trim() ? st.text2.replace(/\n+/g, ' ').trim() : null } : null; },
     setTrack(kind, id) { return ctl('track', { kind, id }); },
     abLoop(a, b) { return ctl('ab_loop', { a, b }); },
+    subDelay(seconds) { return ctl('subtitle_delay', { seconds }); },
     addSubtitle(url, format, title) { return call('subtitle_add', { url, format, title }); },
     close() { off(); return call('close').catch(() => {}); },
   };

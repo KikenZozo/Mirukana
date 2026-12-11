@@ -65,6 +65,24 @@ streaming. libmpv (n° 1) n'est **plus** le premier choix : il sert de secours q
 *Limites des tests.* Aucune écoute ni aucun rendu vidéo réel n'a été vérifié ici (mpv sans fenêtre, Chromium sans carte graphique) ; la fenêtre mpv
 n'a donc pas été vue. La page est testée dans Chromium avec un faux shell (`frontend/tests/e2e/player-mpv.mjs`).
 
+## Sous-titres locaux, décalage et resynchronisation
+
+Tout ce qui suit s'exécute **sans réseau**, sur le fichier que l'utilisateur a choisi.
+
+* **Fichiers voisins** (`immersion-native::subtitles_local`, commandes Tauri `local_subtitles` / `local_subtitle_read`) : les `.srt/.ass/.ssa/.vtt` du dossier de
+  la vidéo dont le nom commence par celui de la vidéo (ou le seul fichier d'un dossier à une seule vidéo), japonais d'abord (langue lue dans le nom : `.ja`, `.jpn`,
+  `[JP]`…). Lecture limitée au **même dossier** (pas de `/`, `..`, extension vérifiée, 5 Mio), décodage UTF-8 / UTF-16 / Shift-JIS. La page choisit seule le premier
+  fichier japonais ; `subtitles_parse` (couche de commandes) accepte `text` et `secondaryText` pour le double sous-titre.
+* **Décalage manuel** (`frontend/subsync.js`) : ±0,1 s par boutons ou touches Z/X ; dans la page il décale les cues, sous mpv il envoie `sub-delay`.
+* **Resynchronisation** (`immersion-native::resync`, commande `subtitle_resync`) : `ffmpeg` (dans le `PATH`, non embarqué) extrait la piste audio en mono 8 kHz
+  filtrée voix, **sur sa sortie standard** (rien n'est écrit sur disque) ; un détecteur d'énergie en fait un signal de parole ; le décalage qui l'accorde le mieux au
+  signal des cues est cherché par corrélation croisée normalisée (±180 s, grossier à 100 ms puis fin à 20 ms) ; sur une vidéo de plus de 10 minutes il est mesuré aussi
+  sur le premier et le dernier tiers, d'où une **dérive linéaire** corrigée si elle dépasse 0,25 s. Si aucun décalage ne ressort nettement (corrélation < 0,12 ou
+  marge < 0,04 sur le meilleur décalage sans rapport) la commande **refuse** avec un message et rien n'est déplacé. La réponse tient en cinq nombres
+  (`offset`, `drift`, `t0`, `t1`, `score`) : jamais d'audio dans l'IPC.
+* **Pourquoi pas `alass`** : `alass-core` est sous GPL-3.0, le projet est MIT (et la libmpv embarquée est choisie LGPL pour la même raison). Cette version ne trouve
+  ni coupure ni publicité retirée au milieu du film ; voir `TASKS.md`.
+
 ## Sous-titres en ligne (Jimaku, miroir ajatt)
 
 Bouton « Sous-titres en ligne… » du lecteur (jamais en arrière-plan ; seuls le titre et le numéro d'épisode partent). `crates/core/src/subsources.rs` :

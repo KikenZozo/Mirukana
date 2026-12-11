@@ -13,6 +13,7 @@ immersion-platform = { workspace = true, features = ["native"] }
 addon-protocol = { workspace = true, features = ["client"] }
 licensing = { workspace = true, features = ["native"] }
 serde_json.workspace = true
+serde = { version = "1", features = ["derive"] }
 walkdir.workspace = true
 rand.workspace = true
 rusqlite.workspace = true

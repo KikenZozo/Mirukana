@@ -1,0 +1,125 @@
+// Browser test of a LOCAL video (run by hand: `node frontend/tests/e2e/player-local.mjs`). The desktop shell is a stub of `window.__TAURI__`.
+// Covers: subtitle files next to the video are listed and the Japanese one loads by itself, nothing leaves the machine before a click,
+// the manual offset, the audio resynchronisation (applied, and refused with a clear message), the online search from a library file.
+import { fileURLToPath } from 'node:url';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const FRONT = fileURLToPath(new URL('../..', import.meta.url)), SP = fs.mkdtempSync(path.join(os.tmpdir(), 'immersion-local-'));
+execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=duration=8:size=320x180:rate=15', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=8', '-c:v', 'libvpx', '-b:v', '200k', '-c:a', 'libvorbis', path.join(SP, 't.webm')]);
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webm': 'video/webm' };
+const server = http.createServer((req, res) => {
+  const u = req.url.split('?')[0];
+  const file = u === '/t.webm' ? path.join(SP, 't.webm') : path.join(FRONT, u === '/' ? 'index.html' : u);
+  if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+  const buf = fs.readFileSync(file), range = req.headers.range;
+  if (range) { const m = /bytes=(\d+)-(\d*)/.exec(range); const a = +m[1], b = m[2] ? +m[2] : buf.length - 1; res.writeHead(206, { 'Content-Type': types[path.extname(file)], 'Content-Range': `bytes ${a}-${b}/${buf.length}`, 'Accept-Ranges': 'bytes' }); return res.end(buf.subarray(a, b + 1)); }
+  res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Accept-Ranges': 'bytes' }); res.end(buf);
+}).listen(0);
+const port = server.address().port;
+const browser = await chromium.launch();
+const page = await browser.newPage();
+const errors = []; page.on('pageerror', (e) => errors.push(String(e))); page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+await page.addInitScript(() => {
+  const calls = (window.__calls = []);
+  const SRT = (a, b) => `1\n00:00:0${a},000 --> 00:00:0${b},000\nこんにちは\n\n2\n00:00:05,000 --> 00:00:07,000\nありがとう\n`;
+  window.__resync = 'ok';
+  const cuesOf = (text, second) => [{ start: 1, end: 4, primary: 'こんにちは', secondary: second ? 'Bonjour' : null }, { start: 5, end: 7, primary: 'ありがとう', secondary: second ? 'Merci' : null }];
+  const h = {
+    app_status: () => ({ license: { state: 'none' }, core_features: [], features: [], support_notice: { fr: '' }, machine_hash: 'x' }),
+    profiles_list: () => ({ profiles: [{ id: 1, name: 'D' }], active: 1, locked: true }),
+    catalog_list: () => ({ items: [], stale: false }), catalog_trending: () => ({ items: [], stale: false }), catalog_search: () => ({ items: [], stale: false }),
+    library_items: () => [{ path: '/t.webm', title_guess: 'Demo', season: null, episode: 3, anilist_id: 7 }],
+    flags_list: () => [], dict_status: () => ({ installed: { version: '1' } }), dict_langs_get: () => ({ selected: ['eng'], available: ['eng'], max: 5 }),
+    translate_prefs_get: () => ({ overlay: false, machine: false, auto: false, target: 'fr', provider: 'MyMemory', max_bytes: 500 }),
+    subtitles_parse: (a) => cuesOf(a.text, a.secondaryText != null),
+    catalog_media: (a) => ({ id: a.id, title_romaji: 'Demo', title_native: 'デモ', title_english: 'Demo' }),
+    subtitle_sources_search: () => ({ items: [], notes: [] }),
+    player_progress: () => ({}),
+  };
+  const nat = {
+    local_subtitles: () => [{ name: 'Demo - 03.ja.srt', lang: 'ja', format: 'srt', size: 100 }, { name: 'Demo - 03.fr.srt', lang: 'fr', format: 'srt', size: 100 }],
+    local_subtitle_read: (a) => ({ text: SRT(1, 4) + '\n#' + a.name }),
+    subtitle_resync: () => { if (window.__resync === 'fail') throw 'ffmpeg est introuvable : installez-le pour resynchroniser, ou réglez le décalage à la main.'; return { offset: 2, drift: 0, t0: 1, t1: 7, score: 0.42 }; },
+  };
+  window.__TAURI__ = { core: { convertFileSrc: (p) => p, invoke: async (c, a) => {
+    if (c !== 'invoke') { calls.push([c, a]); if (!nat[c]) throw 'native ' + c; return JSON.stringify(nat[c](a)); }
+    const args = JSON.parse(a.payload || '{}'); calls.push([a.command, args]);
+    if (!h[a.command]) throw 'unstubbed ' + a.command;
+    return JSON.stringify(h[a.command](args));
+  } }, event: { listen: async () => () => {} } };
+});
+const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
+const called = (name) => page.evaluate((n) => window.__calls.filter((c) => c[0] === n), name);
+await page.goto(`http://127.0.0.1:${port}/`);
+await page.waitForSelector('#optin'); await page.click('#optin');
+await page.click('nav button[data-view=library]');
+await page.waitForSelector('#items button[data-i]'); await page.click('#items button[data-i]');
+await page.waitForSelector('#v');
+
+// 1. neighbours of the video
+const lcall = await called('local_subtitles');
+ok(lcall.length === 1 && lcall[0][1].video === '/t.webm', 'the neighbours of the chosen file are listed (and only that)');
+ok(await page.evaluate(() => [...document.querySelectorAll('#js option')].some((o) => o.textContent === 'Demo - 03.ja.srt')), 'the Japanese file is offered by its name');
+ok(await page.evaluate(() => [...document.querySelectorAll('#os option')].some((o) => o.textContent === 'Demo - 03.fr.srt')), 'the French file is offered as second language');
+ok(await page.evaluate(() => document.getElementById('js').value === '0'), 'the Japanese file is selected without a click');
+await page.waitForFunction(() => window.__calls.some((c) => c[0] === 'subtitles_parse'));
+const read = await called('local_subtitle_read');
+ok(read[0][1].video === '/t.webm' && read[0][1].name === 'Demo - 03.ja.srt', 'its text is read from the video folder');
+ok(!(await page.evaluate(() => window.__calls.some((c) => ['subtitle_sources_search', 'subtitles_load', 'subtitle_text', 'catalog_media'].includes(c[0])))), 'nothing is fetched online by playing a local file');
+
+// 2. the line shows while playing; the offset moves it
+await page.evaluate(() => { const v = document.getElementById('v'); v.pause(); v.currentTime = 2; });
+await page.waitForFunction(() => document.getElementById('subs').textContent.includes('こんにちは'), null, { timeout: 5000 });
+ok(true, 'the cue is shown at 2 s');
+await page.click('#cc');
+for (let i = 0; i < 30; i++) await page.click('#sdp');
+ok((await page.textContent('#sdv')) === '+3,0 s', 'the offset reads +3,0 s: ' + await page.textContent('#sdv'));
+await page.evaluate(() => { document.getElementById('v').currentTime = 2.5; });
+await page.waitForFunction(() => document.getElementById('subs').textContent === '', null, { timeout: 5000 });
+ok(true, 'with +3 s the cue is no longer at 2.5 s (it starts at 4 s)');
+await page.evaluate(() => { document.getElementById('v').currentTime = 4.5; });
+await page.waitForFunction(() => document.getElementById('subs').textContent.includes('こんにちは'), null, { timeout: 5000 });
+ok(true, '... and is there at 4.5 s');
+await page.click('#sdr');
+ok((await page.textContent('#sdv')) === '0,0 s', 'reset to zero');
+await page.evaluate(() => { document.getElementById('v').currentTime = 2; });
+await page.waitForFunction(() => document.getElementById('subs').textContent.includes('こんにちは'), null, { timeout: 5000 });
+ok(true, 'back to the original timing');
+
+// 3. resynchronisation from the audio
+await page.click('#resync');
+await page.waitForFunction(() => document.getElementById('syncmsg').textContent.includes('décalés de +2,0 s'), null, { timeout: 5000 });
+const rc = await called('subtitle_resync');
+ok(rc.length === 1 && rc[0][1].video === '/t.webm' && rc[0][1].text.includes('こんにちは'), 'the video path and the subtitle text are sent');
+await page.evaluate(() => { document.getElementById('v').currentTime = 2; });
+await page.waitForFunction(() => document.getElementById('subs').textContent === '', null, { timeout: 5000 });
+ok(true, 'after +2 s the cue (1–4 s) now starts at 3 s');
+await page.evaluate(() => { document.getElementById('v').currentTime = 3.5; });
+await page.waitForFunction(() => document.getElementById('subs').textContent.includes('こんにちは'), null, { timeout: 5000 });
+ok(true, '... and shows at 3.5 s');
+// a refusal says why and moves nothing
+await page.evaluate(() => { window.__resync = 'fail'; });
+await page.click('#sdr');
+await page.click('#resync');
+await page.waitForFunction(() => document.getElementById('syncmsg').textContent.includes('ffmpeg est introuvable'), null, { timeout: 5000 });
+ok(await page.evaluate(() => !document.getElementById('resync').disabled), 'the button is usable again after a failure');
+await page.evaluate(() => { document.getElementById('v').currentTime = 2; });
+await page.waitForFunction(() => document.getElementById('subs').textContent.includes('こんにちは'), null, { timeout: 5000 });
+ok(true, 'a failed resynchronisation leaves the timing alone');
+
+// 4. online search from a library file: only after the click, with titles from the catalogue
+ok((await called('subtitle_sources_search')).length === 0, 'no online search yet');
+await page.click('#subonline');
+await page.waitForFunction(() => window.__calls.some((c) => c[0] === 'subtitle_sources_search'), null, { timeout: 5000 });
+const q = (await called('subtitle_sources_search'))[0][1];
+ok(q.anilistId === 7 && q.episode === 3 && q.titles.native === 'デモ', 'the search uses the matched title and the episode: ' + JSON.stringify(q));
+ok((await called('catalog_media')).length === 1, 'the titles were read from the catalogue once');
+
+ok(errors.length === 0, 'no page error: ' + errors.join(' | '));
+await browser.close(); server.close();

@@ -26,6 +26,9 @@ Prérequis : Windows 10/11 avec WebView2 (inclus dans Windows 11), un PC *propre
 | 2 | Ajouter `hello_world` (`cargo run -p addon-sdk --example hello_world`, dossier `media\test.webm`) via `http://127.0.0.1:7000/manifest.json` | validation du manifeste ; accès loopback autorisé |
 | 3 | Lire la vidéo : image, **son**, sous-titres bilingues | **codecs WebView2** : tester WebM VP8/Opus **et** MP4 H.264/AAC ; HEVC/AV1 (selon extensions Windows) |
 | 3b | **Polices japonaises** | les sous-titres, le popup dictionnaire, les `<ruby>` (furigana) s'affichent sans « tofu » ; noter la police utilisée |
+| 3c | **Sous-titres voisins** : lire depuis la bibliothèque une vidéo qui a un `.srt`/`.ass` du même nom dans son dossier | le fichier japonais est choisi seul et la ligne s'affiche ; les autres fichiers sont proposés dans les listes ; aucune requête réseau |
+| 3d | **Décalage manuel** : boutons −0,1 / +0,1 et touches Z / X | la ligne apparaît plus tôt / plus tard, le compteur affiche le décalage ; « 0 » le remet à zéro |
+| 3e | **Resynchronisation (audio)** avec `ffmpeg` installé (`ffmpeg -version` dans PowerShell), sur des sous-titres volontairement décalés | message « décalés de … », les lignes tombent sur la parole ; sans ffmpeg : message clair, rien n'est modifié ; noter si la musique gêne |
 | 4 | Dictionnaire : Réglages → « Télécharger » (ou importer un fichier), clic sur un mot | popup ; mot sauvegardé ; fonctionne ensuite hors ligne |
 | 5 | Ralentissement 0.75×, 0.5× | voir `docs/audio-pitch-test.md` (écoute humaine) |
 | 6 | Boucle A-B | répète |

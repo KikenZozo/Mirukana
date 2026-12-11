@@ -175,3 +175,8 @@ body:not(:has(.theatre)) #dict { position:fixed; right:20px; bottom:20px; top:au
 .alt { padding:3px 10px; border-radius:999px; font-size:14px; background:rgba(255,255,255,.07); border:1px solid var(--line); color:var(--fg); }
 .alt.on { background:rgba(139,108,255,.35); border-color:rgba(139,108,255,.7); }
 .dnone { padding:6px 0; } .dfoot { margin-top:8px; font-size:12px; } .dlangrow { margin:6px 0 0; }
+
+/* subtitle timing: manual offset and audio resynchronisation */
+.syncrow { align-items:center; flex-wrap:wrap; gap:6px; }
+.syncrow .pill { min-width:64px; text-align:center; font-variant-numeric:tabular-nums; }
+.syncrow #syncmsg { flex-basis:100%; font-size:12px; line-height:1.35; }

@@ -6,7 +6,7 @@
 //! bytes (`Vec<u8>`): video is read by the webview through the asset protocol or the addon's own URL.
 //! The `ipc_audit` test in `immersion-core` enforces this on this very file.
 
-use immersion_native::{dictionary_files, scan_videos, AppState};
+use immersion_native::{dictionary_files, resync, scan_videos, subtitles_local, AppState};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -136,6 +136,46 @@ pub async fn stop_torrent(s: State<'_, Shared>) -> Res {
         })?;
     }
     Ok("true".into())
+}
+
+// ------------------------------------------------------------------------------------- local subtitles and resynchronisation
+//
+// Files next to the video the user chose, and the audio of that video: no network. The video path comes from the library or from the
+// picker and must be a video file that exists; the subtitle name must be a subtitle file of the same folder.
+
+fn local_video(path: &str) -> Result<std::path::PathBuf, String> {
+    let p = std::path::PathBuf::from(path);
+    if !immersion_core::library::is_video(path) || !p.is_file() {
+        return Err("Ce n’est pas un fichier vidéo local.".into());
+    }
+    Ok(p)
+}
+
+/// `[{ name, lang, format, size }]`: the subtitle files that go with this video, Japanese first.
+#[tauri::command]
+pub async fn local_subtitles(video: String) -> Res {
+    let p = local_video(&video)?;
+    serde_json::to_string(&subtitles_local::neighbour_subtitles(&p).map_err(e)?).map_err(e)
+}
+
+/// `{ text }`: the decoded text of one neighbouring subtitle file.
+#[tauri::command]
+pub async fn local_subtitle_read(video: String, name: String) -> Res {
+    let p = local_video(&video)?;
+    Ok(json!({ "text": subtitles_local::read_local_subtitle(&p, &name)? }).to_string())
+}
+
+/// `{ offset, drift, t0, t1, score }` (seconds): how to move the cues of `text` so that they follow the speech of the video's audio.
+/// Needs `ffmpeg`; the work runs on a blocking thread and the answer is a few numbers, never audio.
+#[tauri::command]
+pub async fn subtitle_resync(video: String, text: String, audio_index: Option<u32>) -> Res {
+    let p = local_video(&video)?;
+    if text.len() > 5 * 1024 * 1024 {
+        return Err("Ces sous-titres sont trop volumineux.".into());
+    }
+    let cues = immersion_core::study::parse_subtitles(&text);
+    let result = tauri::async_runtime::spawn_blocking(move || resync::resync_file(&p, audio_index.unwrap_or(0).min(32), &cues)).await.map_err(e)?;
+    serde_json::to_string(&result.map_err(e)?).map_err(e)
 }
 
 // ---------------------------------------------------------------------------------------------------- libmpv player
@@ -294,6 +334,14 @@ pub async fn mpv_control(app: AppHandle, s: State<'_, Shared>, action: String, a
                 Some(id) => set(prop, &id.to_string())?,
                 None => set(prop, "no")?,
             }
+        }
+        // positive = the subtitles come later (mpv's `sub-delay`)
+        "subtitle_delay" => {
+            let secs = number(&args, "seconds")?;
+            if !(-600.0..=600.0).contains(&secs) {
+                return Err("Décalage hors limites (±600 s).".into());
+            }
+            set("sub-delay", &secs.to_string())?;
         }
         "subtitle_visible" => set("sub-visibility", if args["value"].as_bool().unwrap_or(true) { "yes" } else { "no" })?,
         "subtitle_add" => {

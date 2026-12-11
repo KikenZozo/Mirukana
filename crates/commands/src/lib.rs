@@ -361,6 +361,8 @@ impl App {
                 page.items = apply_filter(page.items, &Filter { genre: a.opt_str("genre"), jlpt: a.opt_str("jlpt"), year: a.opt_u32("year") });
                 self.ok(page)
             }
+            // one catalogue entry by AniList id (cached): the titles the subtitle search needs for a library file
+            "catalog_media" => self.ok(self.catalog.by_id(a.i64("id").ok().and_then(|n| u32::try_from(n).ok()).ok_or("id invalide")?).await.map_err(e)?),
             "catalog_trending" => self.ok(self.catalog.trending(a.opt_u32("page").unwrap_or(1)).await.map_err(e)?),
             "catalog_search" => {
                 let text = a.opt_str("text").unwrap_or_default();
@@ -421,7 +423,11 @@ impl App {
             "subtitle_text" => self.ok(json!({ "text": self.fetch_text(&a.str("url")?).await? })),
             // any subtitle URL → WebVTT for a <track> (ASS keeps text and timing only: `lossy: true`)
             "subtitles_vtt" => self.ok(immersion_core::study::subtitles_to_vtt(&self.fetch_text(&a.str("url")?).await?)),
-            "subtitles_parse" => self.ok(pair_bilingual(&parse_subtitles(&a.str("text")?), &[])),
+            // the text of a file the user picked or that sits next to the video, optionally with a second-language file
+            "subtitles_parse" => {
+                let secondary = a.opt_str("secondaryText").map(|t| parse_subtitles(&t)).unwrap_or_default();
+                self.ok(pair_bilingual(&parse_subtitles(&a.str("text")?), &secondary))
+            }
 
             // ---- library (the directory walk is native: the shell lists files, this stores/lists them)
             "library_items" => self.ok(self.library.items(self.active_profile().await).await.map_err(e)?),

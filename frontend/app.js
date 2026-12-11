@@ -1,6 +1,7 @@
 import { call, mediaSrc, inTauri, listenMpv } from './api.js';
 import { createMpvPlayer, isJapanese } from './mpv.js';
 import { renderSubtitleResults } from './subtitles-online.js';
+import { formatOffset, stepOffset, shiftCues, describeSync, localTracks } from './subsync.js';
 import { renderSources } from './sources.js';
 import { dictLanguagePicker, langNote, langName } from './langs.js';
 import { renderLookup } from './dict-card.js';
@@ -228,7 +229,9 @@ async function library() {
       : '<div class="empty">Aucun fichier. Choisissez un dossier contenant vos vidéos.</div>';
     document.querySelectorAll('#items button[data-i]').forEach((b) => b.addEventListener('click', async () => {
       const it = items[+b.dataset.i], local = { title: it.title_guess, episode: it.episode };
-      player(mediaSrc(it.path), [], null, { ...local, path: it.path });
+      // subtitle files next to the video are listed and offered at once (no network: a directory listing)
+      const subs = localTracks(await call('local_subtitles', { video: it.path }).catch(() => []), it.path);
+      player(mediaSrc(it.path), subs, null, { ...local, path: it.path, anilistId: it.anilist_id });
     }));
   };
   document.getElementById('pick').onclick = async () => {
@@ -294,16 +297,19 @@ async function support() {
 }
 
 // ---------- Lecteur ----------
+// Manual subtitle offset (both layouts) and, for a local file in the page player, the audio resynchronisation.
+const SYNC_CONTROLS = (local, mpvMode) => `<div class="row syncrow"><span class="dim">Décalage</span><button id="sdm" title="Sous-titres plus tôt (Z)">−0,1</button><span id="sdv" class="pill">0,0 s</span><button id="sdp" title="Sous-titres plus tard (X)">+0,1</button><button id="sdr" title="Remettre à zéro">0</button>${local.path && !mpvMode ? '<button id="resync" title="Aligne les sous-titres sur la parole de l’audio (ffmpeg requis)">Resynchroniser (audio)</button>' : ''}<span id="syncmsg" class="dim" aria-live="polite"></span></div>`;
 let localTitle = null, localEpisode = null;
 function player(src, subs, meta, local = {}) {
   localTitle = local.title ?? null; localEpisode = local.episode ?? null;
   const jp = subs.filter((s) => ['ja', 'jpn'].includes(s.lang));
   const other = subs.filter((s) => !['ja', 'jpn'].includes(s.lang));
   const mpvMode = !!local.mpv;
+  const ctrl = SYNC_CONTROLS(local, mpvMode);
   const heading = meta ? `${meta.title_native || meta.title_romaji}${localEpisode ? ` — épisode ${localEpisode}` : ''}` : (localTitle || 'Lecture');
   const rates = [0.5, 0.75, 0.9, 1, 1.25].map((r) => `<option ${r === 1 ? 'selected' : ''}>${r}</option>`).join('');
-  const jsOptions = `<option value="">Sous-titres JP</option>${jp.map((s, i) => `<option value="${i}">${esc(s.addon_id)} #${i + 1}</option>`).join('')}`;
-  const osOptions = `<option value="">2ᵉ langue</option>${other.map((s, i) => `<option value="${i}">${esc(s.lang)} (${esc(s.addon_id)})</option>`).join('')}`;
+  const jsOptions = `<option value="">Sous-titres JP</option>${jp.map((s, i) => `<option value="${i}">${s.local ? esc(s.name) : `${esc(s.addon_id)} #${i + 1}`}</option>`).join('')}`;
+  const osOptions = `<option value="">2ᵉ langue</option>${other.map((s, i) => `<option value="${i}">${s.local ? esc(s.name) : `${esc(s.lang)} (${esc(s.addon_id)})`}</option>`).join('')}`;
   if (mpvMode) {
     // mpv draws the picture in its own window; this page keeps the study tools.
     $view.innerHTML = `<button id="back">← Retour</button>
@@ -316,9 +322,9 @@ function player(src, subs, meta, local = {}) {
         <button id="a">A</button><button id="b">B</button><button id="ab">Boucle A-B : off</button>
         <select id="js">${jsOptions}</select><select id="os">${osOptions}</select>
         <button id="file">Sous-titres locaux…</button><input id="localsub" type="file" accept=".srt,.vtt,.ass" hidden>
-        ${meta?.id ? '<button id="subonline">Sous-titres en ligne…</button>' : ''}
+        ${meta?.id || local.anilistId ? '<button id="subonline">Sous-titres en ligne…</button>' : ''}
         <button id="trt" aria-pressed="false">Traduction : off</button><button id="trs" title="Réglages de la traduction">⚙</button>
-      </div><div id="jphint" class="panel hint" hidden></div><div id="subpanel" class="panel" hidden></div><div id="trset" class="panel" hidden></div><div id="trconsent" class="panel" hidden></div><div id="dict" class="panel" hidden></div>`;
+      </div>${ctrl}<div id="jphint" class="panel hint" hidden></div><div id="subpanel" class="panel" hidden></div><div id="trset" class="panel" hidden></div><div id="trconsent" class="panel" hidden></div><div id="dict" class="panel" hidden></div>`;
   } else {
     // The picture, the clickable subtitles, the dictionary and the controls are one surface, like a streaming service.
     $view.innerHTML = `<div class="theatre"><div class="stage" id="stage">
@@ -333,7 +339,8 @@ function player(src, subs, meta, local = {}) {
           <label>Japonais<select id="js">${jsOptions}</select></label>
           <label>2ᵉ langue<select id="os">${osOptions}</select></label>
           <button id="file">Sous-titres locaux…</button><input id="localsub" type="file" accept=".srt,.vtt,.ass" hidden>
-          ${meta?.id ? '<button id="subonline">Sous-titres en ligne…</button>' : ''}
+          ${meta?.id || local.anilistId ? '<button id="subonline">Sous-titres en ligne…</button>' : ''}
+          ${ctrl}
           <div id="subpanel" class="panel" hidden></div>
         </aside>
         <div class="controls" id="controls"><input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Position">
@@ -351,7 +358,8 @@ function player(src, subs, meta, local = {}) {
   const v = mpvMode ? createMpvPlayer({ listen: listenMpv, call: (action, args) => (action === 'close' ? call('mpv_close') : call('mpv_control', { action, args })) }) : document.getElementById('v');
   const box = document.getElementById('subs'), dict = document.getElementById('dict');
   document.getElementById('back').onclick = () => { v.pause(); flush(true); if (mpvMode) v.close(); mpvOpen = false; releaseStream(); (meta ? discover : library)(); };
-  let cues = [], A = null, B = null, loop = false;
+  let cues = [], rawCues = [], sync = null, manual = 0, A = null, B = null, loop = false;
+  let subSource = null;   // where the loaded Japanese subtitles came from, to read their text again for the resynchronisation
   v.preservesPitch = true; v.webkitPreservesPitch = true;     // slowdown keeps the pitch
   call('flags_list').then((fl) => { if (fl.find((f) => f.flag_name === 'experimental_compact_player' && f.enabled)) document.body.classList.add('compact'); else document.body.classList.remove('compact'); }).catch(() => {});
   // statistics events: every 30 s of playback, and on pause / end
@@ -481,22 +489,51 @@ function player(src, subs, meta, local = {}) {
     if (!v.paused) { resumeAfter = true; v.pause(); }
     showWord(+s.dataset.i, null);
   });
+  // The text of a subtitle track, whatever it is: a file of the video's folder, a downloaded address, or text already in hand.
+  const textOf = async (it) => it.text != null ? it.text : it.local ? (await call('local_subtitle_read', it.local)).text : (await call('subtitle_text', { url: it.url })).text;
+  const paintSync = () => {
+    const sv = document.getElementById('sdv'); if (sv) sv.textContent = formatOffset(manual);
+    const m = document.getElementById('syncmsg'); if (m && !m.dataset.keep) m.textContent = sync ? describeSync(sync) : '';
+  };
+  // every new subtitle file starts from its own timing: the offsets of the previous one do not carry over
+  const setCues = (list, source) => { rawCues = list; sync = null; manual = 0; subSource = source; cues = list; box._key = null; if (mpvMode) v.subDelay(0); paintSync(); };
+  const reshift = () => { cues = shiftCues(rawCues, sync, manual); box._key = null; };
+  const nudge = (step) => { manual = step === 0 ? 0 : stepOffset(manual, step); if (step === 0) sync = null; if (mpvMode) v.subDelay(manual); else reshift(); const m = document.getElementById('syncmsg'); if (m) delete m.dataset.keep; paintSync(); };
+  document.getElementById('sdm').onclick = () => nudge(-0.1); document.getElementById('sdp').onclick = () => nudge(0.1); document.getElementById('sdr').onclick = () => nudge(0);
+  const rs = document.getElementById('resync');
+  if (rs) rs.onclick = async () => {
+    const m = document.getElementById('syncmsg');
+    if (!subSource || !rawCues.length) { m.textContent = 'Choisissez d’abord des sous-titres japonais.'; return; }
+    rs.disabled = true; m.dataset.keep = '1'; m.textContent = 'Analyse de l’audio… (de quelques secondes à une minute)';
+    try {
+      const r = await call('subtitle_resync', { video: local.path, text: await textOf(subSource) });
+      sync = r; manual = 0; reshift(); delete m.dataset.keep; paintSync();
+    } catch (e) { m.textContent = String(e); }   // ffmpeg missing, no match…: said plainly, nothing was moved
+    rs.disabled = false;
+  };
   const load = async () => {
     // the empty option means "none" (`+''` is 0, which would silently pick the first track)
     const pick = (list, id) => { const v = document.getElementById(id).value; return v === '' ? undefined : list[+v]; };
     const j = pick(jp, 'js'), o = pick(other, 'os');
-    if (!j) { cues = []; return; }
-    try { cues = await call('subtitles_load', { url: j.url, secondaryUrl: o ? o.url : null }); } catch (e) { box.textContent = e; }
+    if (!j) { setCues([], null); return; }
+    try {
+      if (j.local || o?.local) {   // files from the video's folder: read by the shell, parsed by the command layer
+        const [text, secondaryText] = await Promise.all([textOf(j), o ? textOf(o) : null]);
+        setCues(await call('subtitles_parse', { text, ...(secondaryText != null ? { secondaryText } : {}) }), j);
+      } else setCues(await call('subtitles_load', { url: j.url, secondaryUrl: o ? o.url : null }), j);
+    } catch (e) { box.textContent = e; }
   };
   document.getElementById('js').onchange = load; document.getElementById('os').onchange = load;
   document.getElementById('file').onclick = () => document.getElementById('localsub').click();
   document.getElementById('localsub').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
-    cues = await call('subtitles_parse', { text: await f.text() }).catch(() => []);
+    const text = await f.text();
+    setCues(await call('subtitles_parse', { text }).catch(() => []), { text });
   };
   // a file added from an address or from disk becomes a track of the player, then the selected one
   const mpvAddExternal = async (it, role) => {
     const before = new Set(v.state.tracks.sub.map((t) => t.id)), prev = v.state.sid;
+    if (it.local) it = { text: await textOf(it), format: it.format || 'srt', name: it.name };
     await (it.text != null ? call('mpv_control', { action: 'subtitle_add', args: { text: it.text, format: it.format, title: it.name } }) : v.addSubtitle(it.url, it.format || 'srt', it.addon_id || 'sous-titres'));
     const t = await waitFor(() => v.state.tracks.sub.find((x) => !before.has(x.id)), 4000);
     if (role === 'secondary' && t) { await v.setTrack('secondary-sid', t.id); if (prev != null) await v.setTrack('sid', prev); }
@@ -516,7 +553,10 @@ function player(src, subs, meta, local = {}) {
     const panel = document.getElementById('subpanel');
     panel.hidden = false; panel.innerHTML = '<span class="dim">Recherche sur jimaku.cc et subtitles.ajatt.top…</span>';
     try {
-      const r = await call('subtitle_sources_search', { anilistId: meta.id, episode: localEpisode, titles: { romaji: meta.title_romaji, english: meta.title_english || null, native: meta.title_native || null } });
+      // a library file that was matched with AniList: its titles come from the catalogue, only now that the button was pressed
+      const media = meta || await call('catalog_media', { id: local.anilistId });
+      if (!media) throw 'Cette vidéo n’est pas associée à un titre du catalogue.';
+      const r = await call('subtitle_sources_search', { anilistId: media.id, episode: localEpisode, titles: { romaji: media.title_romaji, english: media.title_english || null, native: media.title_native || null } });
       panel.innerHTML = renderSubtitleResults(r);
       panel.querySelectorAll('[data-use]').forEach((b) => (b.onclick = async () => { b.disabled = true; b.textContent = '…'; try { await addOnline(r.items[+b.dataset.use], 'primary'); b.textContent = 'Ajouté ✓'; } catch (e) { b.disabled = false; b.textContent = 'Utiliser'; panel.insertAdjacentHTML('beforeend', `<p class="err">${esc(e)}</p>`); } }));
     } catch (e) { panel.innerHTML = `<span class="err">${esc(e)}</span>`; }
@@ -527,9 +567,9 @@ function player(src, subs, meta, local = {}) {
     const h = document.getElementById('jphint'); if (!h) return;
     h.hidden = false;
     h.innerHTML = `<strong>Pas de sous-titres japonais avec cette vidéo.</strong>
-      <span class="dim">${meta?.id ? 'Cherche-les en ligne (Jimaku, miroir ajatt) : ils s’ajoutent à la vidéo, cliquables.' : 'Ajoute un fichier .srt / .ass avec « Sous-titres locaux… ».'}
+      <span class="dim">${meta?.id || local.anilistId ? 'Cherche-les en ligne (Jimaku, miroir ajatt) : ils s’ajoutent à la vidéo, cliquables.' : 'Ajoute un fichier .srt / .ass avec « Sous-titres locaux… ».'}
       Les versions « sans sous-titres incrustés » de la liste des sources s’y prêtent le mieux.</span>
-      ${meta?.id ? '<div class="row" style="margin-top:8px"><button id="jphintgo">Chercher des sous-titres japonais</button></div>' : ''}`;
+      ${meta?.id || local.anilistId ? '<div class="row" style="margin-top:8px"><button id="jphintgo">Chercher des sous-titres japonais</button></div>' : ''}`;
     const go = document.getElementById('jphintgo'); if (go) go.onclick = () => { h.hidden = true; subBtn.click(); };
   };
   if (mpvMode) {
@@ -543,10 +583,10 @@ function player(src, subs, meta, local = {}) {
       const opt = (val, label, sel) => `<option value="${val}"${sel ? ' selected' : ''}>${esc(label)}</option>`;
       js.innerHTML = '<option value="">Sous-titres JP</option>' + mine.map((x) => opt(`t:${x.id}`, x.label, x.id === v.state.sid)).join('') +
         // a Japanese track the page may add, when the file has none of its own
-        urlJp.map((x, i) => opt(`u:${i}`, `⬇ ${x.addon_id}${x.name ? ' — ' + x.name : ' #' + (i + 1)}`, false)).join('');
+        urlJp.map((x, i) => opt(`u:${i}`, x.local ? `📄 ${x.name}` : `⬇ ${x.addon_id}${x.name ? ' — ' + x.name : ' #' + (i + 1)}`, false)).join('');
       // the current track is Japanese or not: the right selector shows it
       os.innerHTML = '<option value="">2ᵉ langue</option>' + rest.map((x) => opt(`t:${x.id}`, x.label, x.id === v.state.sid2)).join('') +
-        urlOther.map((x, i) => opt(`u:${i}`, `⬇ ${x.lang} (${x.addon_id})`, false)).join('');
+        urlOther.map((x, i) => opt(`u:${i}`, x.local ? `📄 ${x.name}` : `⬇ ${x.lang} (${x.addon_id})`, false)).join('');
       if (v.state.sid != null && !mine.some((x) => x.id === v.state.sid) && rest.some((x) => x.id === v.state.sid)) js.insertAdjacentHTML('beforeend', opt(`t:${v.state.sid}`, rest.find((x) => x.id === v.state.sid).label, true));
     };
     v.addEventListener('tracks', fill); fill();
@@ -612,6 +652,8 @@ function player(src, subs, meta, local = {}) {
       else if (k === 'ArrowRight') v.currentTime += e.shiftKey ? 10 : 5;
       else if (k === 'f' || k === 'F') $('fs').click();
       else if (k === 'c' || k === 'C') $('cc').click();
+      else if (k === 'z' || k === 'Z') $('sdm').click();
+      else if (k === 'x' || k === 'X') $('sdp').click();
       else if (k === 'Escape' && !dict.hidden) $('dclose')?.click();
       wake();
     };

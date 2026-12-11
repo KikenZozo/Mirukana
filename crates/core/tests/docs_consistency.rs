@@ -111,3 +111,23 @@ fn iteration7_web_ui_docs_and_ci_are_in_place() {
     assert!(ci.contains("web-e2e=${{ needs.web-e2e.result }}"), "web-e2e must be part of the required gate");
     assert!(read("../../docs/web-limitations.md").contains("C3"));
 }
+
+#[test]
+fn the_player_subtitle_work_is_documented_and_has_its_tests() {
+    let tasks = read("../../TASKS.md");
+    for needle in ["## Décisions", "## Bloqué", "alass", "GPL-3.0", "Smoke test Windows"] {
+        assert!(tasks.contains(needle), "TASKS.md must mention `{needle}`");
+    }
+    let arch = read("../../docs/architecture.md");
+    for needle in ["subtitle_resync", "local_subtitles", "sub-delay", "alass"] {
+        assert!(arch.contains(needle), "docs/architecture.md must mention `{needle}`");
+    }
+    let smoke = read("../../docs/smoke-windows/README.md");
+    assert!(smoke.contains("| 3c |") && smoke.contains("| 3d |") && smoke.contains("| 3e |"), "the Windows smoke test must cover local subtitles, the offset and the resynchronisation");
+    for f in ["frontend/tests/e2e/player-local.mjs", "frontend/tests/subsync.test.mjs", "crates/native/src/resync.rs", "crates/native/src/subtitles_local.rs"] {
+        assert!(std::path::Path::new(&format!("{}/../../{f}", env!("CARGO_MANIFEST_DIR"))).exists(), "{f} is missing");
+    }
+    // the licence reason for not using alass must stay true: no GPL crate in the dependency tree of the application
+    let lock = read("../../Cargo.lock");
+    assert!(!lock.contains("name = \"alass-core\""), "alass-core is GPL-3.0 and the project is MIT");
+}

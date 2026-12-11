@@ -3,10 +3,13 @@
 //! * [`boot`] / [`AppState`]: opens the database file, loads the licence (an encrypted file), and builds the command layer
 //!   (`immersion-commands::App`) with the native platform implementations (SQLite, reqwest, system clock);
 //! * [`dictionary_files`]: conversion of a user-provided legacy SQLite dictionary file;
-//! * [`scan_videos`]: the directory walk of the local library.
+//! * [`scan_videos`]: the directory walk of the local library;
+//! * [`subtitles_local`]: subtitle files next to a local video; [`resync`]: shifting subtitles to the audio (ffmpeg, no network).
 
 pub mod dictionary_files;
+pub mod resync;
 mod scan;
+pub mod subtitles_local;
 
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
