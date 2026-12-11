@@ -110,10 +110,29 @@ const CANDIDATES: &[&str] = &["libmpv.2.dylib", "libmpv.dylib", "/opt/homebrew/l
 #[cfg(all(unix, not(target_os = "macos")))]
 const CANDIDATES: &[&str] = &["libmpv.so.2", "libmpv.so.1", "libmpv.so"];
 
+/// Folders searched before the system's own library path: the one an installer puts libmpv in (next to the executable, or in its
+/// resources). Set once at start-up by the application.
+static SEARCH_DIRS: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+
+/// Look for libmpv in `dir` first. Safe to call several times; a folder that does not exist is simply skipped when loading.
+pub fn add_search_dir(dir: impl Into<std::path::PathBuf>) {
+    let dir = dir.into();
+    let mut dirs = SEARCH_DIRS.lock().unwrap_or_else(|e| e.into_inner());
+    if !dirs.contains(&dir) {
+        dirs.push(dir);
+    }
+}
+
 impl Api {
     fn load() -> Result<Api, MpvError> {
+        let dirs = SEARCH_DIRS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        // The bundled copy wins over a system one: it is the version the application was built and tested with.
+        let mut bundled = dirs.iter().flat_map(|d| CANDIDATES.iter().map(move |n| d.join(n))).filter(|p| p.is_file());
         // SAFETY: loading a shared library runs its initialisers; libmpv's are the ones every mpv front-end relies on.
-        let lib = CANDIDATES.iter().find_map(|n| unsafe { Library::new(n).ok() }).ok_or_else(|| MpvError::NotInstalled(CANDIDATES.join(", ")))?;
+        let lib = bundled
+            .find_map(|p| unsafe { Library::new(p).ok() })
+            .or_else(|| CANDIDATES.iter().find_map(|n| unsafe { Library::new(n).ok() }))
+            .ok_or_else(|| MpvError::NotInstalled(CANDIDATES.join(", ")))?;
         // SAFETY: each symbol is declared with the signature of `mpv/client.h` (API version 2); a missing one is an error, not UB.
         unsafe {
             macro_rules! sym {

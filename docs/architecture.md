@@ -43,8 +43,14 @@ addon streams via the addon's own URL straight into `<video>`.
      `load-scripts=no`, `ytdl=no`) : même comportement partout.
    * `mpv_open` n'accepte qu'un **fichier existant** ou une adresse **http(s)** : la chaîne vient de la page, `file:`, `edl:`, `ytdl:`, `lavf:`
      etc. sont refusés. `mpv_control` est une énumération d'actions aux arguments vérifiés, jamais une commande mpv libre.
-   * **Installation de libmpv** (non embarquée pour l'instant) : Linux `libmpv2` (Debian/Ubuntu), macOS `brew install mpv`,
-     Windows `libmpv-2.dll` à côté de l'exécutable. *Seul Linux a été exercé ; Windows et macOS n'ont pas été testés.*
+   * **libmpv selon la plateforme** : le chargeur cherche d'abord à côté de l'exécutable (et dans `resources/`, `libmpv/`), puis dans les
+     chemins du système (`immersion_mpv::add_search_dir`).
+     * **Windows : embarqué** dans l'installateur (`libmpv-2.dll`, build **LGPL** de shinchiro/mpv-winbuild-cmake, récupéré par
+       `scripts/fetch_libmpv_windows.ps1` ; le script refuse un build GPL). Une notice (`LIBMPV-NOTICE.txt`) l'accompagne ; la DLL peut être remplacée.
+       En CI, les tests `immersion-mpv` tournent avec cette DLL **sur Windows**, puis l'installateur NSIS est installé et on vérifie que la DLL s'y trouve.
+     * **Linux** : les paquets `.deb` (`libmpv2`) et `.rpm` (`mpv-libs`) **déclarent la dépendance** (installée automatiquement par apt/dnf) ;
+       l'**AppImage n'embarque pas libmpv** (installer `libmpv2` soi-même, sinon repli sur `<video>`).
+     * **macOS : non embarqué** (`brew install mpv`) ; **jamais testé**. Embarquer libmpv et ses dépendances (dylibbundler, signature) reste à faire.
    * Test : `crates/immersion-mpv/tests/headless.rs` fait tourner le **vrai libmpv** (sans fenêtre ni son) sur un MKV de 17 Ko avec ASS et SRT
      intégrés ; `crates/immersion-torrent/tests/mpv_stream.rs` joue ce MKV **à travers le moteur local** (pair → HTTP avec Range → mpv → texte ASS).
      Les tests se déclarent « SKIPPED » si libmpv est absent.

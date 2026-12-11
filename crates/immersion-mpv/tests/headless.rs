@@ -138,3 +138,22 @@ fn without_libmpv_the_answer_is_an_error_not_a_crash() {
         Err(e) => assert!(e.to_string().contains("libmpv")),
     }
 }
+
+/// A folder offered to the loader that holds something which is not a library must not stop the system copy from being used.
+#[test]
+fn a_search_folder_with_a_broken_file_falls_back_to_the_system_library() {
+    let Ok(()) = immersion_mpv::Mpv::available() else {
+        eprintln!("SKIPPED: libmpv is not installed");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("mpv-search-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for n in ["libmpv.so.2", "libmpv.so.1", "libmpv.so", "libmpv.2.dylib", "libmpv.dylib", "libmpv-2.dll", "mpv-2.dll", "libmpv.dll", "mpv-1.dll"] {
+        std::fs::write(dir.join(n), b"not a library").unwrap();
+    }
+    immersion_mpv::add_search_dir(&dir);
+    immersion_mpv::add_search_dir(&dir); // twice: no duplicate, no failure
+    let r = immersion_mpv::Mpv::available();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(r.is_ok(), "{r:?}");
+}

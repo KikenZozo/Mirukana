@@ -37,7 +37,11 @@
     ],
     "createUpdaterArtifacts": true,
     "longDescription": "Lecteur d'immersion japonaise : addons choisis par l'utilisateur, sous-titres, dictionnaire.",
-    "publisher": "Immersion"
+    "publisher": "Immersion",
+    "linux": {
+      "deb": { "depends": ["libmpv2"] },
+      "rpm": { "depends": ["mpv-libs"] }
+    }
   },
   "plugins": {
     "updater": {

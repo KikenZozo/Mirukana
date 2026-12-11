@@ -50,6 +50,14 @@ l'application affiche alors un bandeau rouge « BUILD DE DÉVELOPPEMENT ». Comm
 4. Vérifier les artefacts, puis publier le brouillon (le feed `releases/latest/download/latest.json` ne voit que les releases publiées).
 5. Vérifier un artefact : `sha256sum -c SHA256SUMS.txt --ignore-missing` (Linux), `Get-FileHash` (Windows), `shasum -a 256` (macOS).
 
+## libmpv dans les installateurs
+* **Windows** : `scripts/fetch_libmpv_windows.ps1` télécharge le build **LGPL** de libmpv (shinchiro/mpv-winbuild-cmake, dernière release), l'empile dans
+  `crates/app-tauri/libmpv/` (ignoré par git) ; le workflow l'ajoute aux `bundle.resources` du build (config modifiée à la volée, jamais commitée).
+  Le job `windows-build` (runner self-hosted) et le job `build` de la release (dry-run) produisent un installateur avec la DLL et vérifient qu'elle est installée.
+  La somme SHA-256 de l'archive téléchargée est écrite dans `LIBMPV-NOTICE.txt` (elle n'est pas épinglée : la dernière release est prise).
+* **Linux** : `.deb` dépend de `libmpv2`, `.rpm` de `mpv-libs`. L'AppImage n'embarque rien. **macOS** : non embarqué.
+* Licence : libmpv LGPL-2.1+ chargé dynamiquement, remplaçable ; ne jamais publier un build **GPL** de libmpv avec l'application.
+
 ## Signature de code des installateurs
 * **Windows** : sans certificat de signature de code, le MSI/NSIS s'installe mais **SmartScreen affiche « Windows a protégé votre ordinateur »**
   (éditeur inconnu) jusqu'à ce que la réputation se construise. Certificat (OV/EV) via `bundle.windows.certificateThumbprint`. **Non fait.**

@@ -22,3 +22,6 @@ settings.json
 # The labelled, INSECURE development keys (see crates/app-tauri/dev-keys/README.md)
 !crates/app-tauri/dev-keys/
 !crates/app-tauri/dev-keys/DEV_*
+
+# libmpv staged for the Windows installer (scripts/fetch_libmpv_windows.ps1)
+crates/app-tauri/libmpv/

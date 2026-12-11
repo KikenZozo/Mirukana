@@ -83,6 +83,21 @@ jobs:
           else
             echo "::warning::No Apple signing secrets: the DMG is UNSIGNED and not notarised (not distributable)."
           fi
+      - name: Windows — fetch the LGPL libmpv, run the real-libmpv tests, add it to the installer resources
+        if: startsWith(matrix.os, 'windows')
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ./scripts/fetch_libmpv_windows.ps1 -Out crates/app-tauri/libmpv
+          # immersion-mpv drives the real library (no window, no sound): proves it loads and plays on Windows.
+          $env:PATH = "$((Resolve-Path crates/app-tauri/libmpv).Path);$env:PATH"
+          cargo test -p immersion-mpv -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw "immersion-mpv tests failed with the bundled libmpv" }
+          $f = "crates/app-tauri/tauri.conf.json"
+          $c = Get-Content $f -Raw | ConvertFrom-Json -AsHashtable
+          $c.bundle.resources = [ordered]@{ "libmpv/libmpv-2.dll" = "libmpv-2.dll"; "libmpv/LIBMPV-NOTICE.txt" = "LIBMPV-NOTICE.txt" }
+          $c | ConvertTo-Json -Depth 20 | Set-Content -Encoding UTF8 $f
       - name: Inject the updater public key into the build config (never committed)
         shell: bash
         run: |
@@ -106,12 +121,26 @@ jobs:
           mkdir -p dryrun && cd target/release/bundle
           find . -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.dmg' -o -name '*.sig' \) -exec cp {} ../../../dryrun/ \;
           cd ../../../dryrun && (sha256sum * 2>/dev/null || shasum -a 256 *) | tee SHA256SUMS.txt
+      - name: Install the CI-built NSIS setup and check libmpv is installed next to the application (Windows)
+        if: github.event_name != 'push' && startsWith(matrix.os, 'windows')
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dryrun -Filter "*-setup.exe" | Select-Object -First 1
+          Start-Process -FilePath $setup.FullName -ArgumentList "/S", "/D=$env:RUNNER_TEMP\imm-test" -Wait
+          Get-ChildItem -Recurse "$env:RUNNER_TEMP\imm-test" | Where-Object { -not $_.PSIsContainer -and $_.Name -match 'libmpv|LIBMPV|\.exe$' } | ForEach-Object { Write-Host "$($_.FullName) $($_.Length)" }
+          $dll = Get-ChildItem -Recurse "$env:RUNNER_TEMP\imm-test" -Filter "libmpv-2.dll" | Select-Object -First 1
+          if (-not $dll) { throw "libmpv-2.dll is not in the installed application" }
+          $exe = Get-ChildItem -Recurse "$env:RUNNER_TEMP\imm-test" -Filter "app-tauri.exe" | Select-Object -First 1
+          Write-Host "exe dir: $($exe.DirectoryName)  dll dir: $($dll.DirectoryName)"
       - name: Install the CI-built .deb and check it starts (Linux)
         if: github.event_name != 'push' && startsWith(matrix.os, 'ubuntu')
         shell: bash
         run: |
           sudo apt-get install -y xvfb ./dryrun/*.deb
           dpkg -L immersion | grep -E 'bin/|\.desktop'
+          dpkg -s immersion | grep '^Depends:' | grep -q libmpv2 || { echo "FAIL: the .deb does not depend on libmpv2"; exit 1; }
+          ldconfig -p | grep -q 'libmpv.so.2' || { echo "FAIL: libmpv.so.2 was not installed with the .deb"; exit 1; }
+          echo "OK: the .deb depends on libmpv2 and libmpv.so.2 is installed"
           set +e; timeout 12 xvfb-run -a /usr/bin/app-tauri; rc=$?
           # 124 = still running when the timeout fired = it started and did not crash
           [ "$rc" -eq 124 ] && echo "OK: installed .deb starts and keeps running" || { echo "FAIL: exit code $rc"; exit 1; }

@@ -79,6 +79,19 @@ pub fn run() {
             // Local disk only, no network.
             let _ = immersion_torrent::clear_dir(&app.path().app_cache_dir()?.join("sources"));
             let _ = std::fs::remove_dir_all(app.path().app_cache_dir()?.join("subs"));
+            // libmpv shipped with the installer (Windows: next to the executable or in its resources); a system copy is the fallback.
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(d) = exe.parent() {
+                    immersion_mpv::add_search_dir(d);
+                    immersion_mpv::add_search_dir(d.join("resources"));
+                    immersion_mpv::add_search_dir(d.join("libmpv"));
+                }
+            }
+            if let Ok(r) = app.path().resource_dir() {
+                immersion_mpv::add_search_dir(&r);
+                immersion_mpv::add_search_dir(r.join("libmpv"));
+                immersion_mpv::add_search_dir(r.join("resources"));
+            }
             app.manage(Shared { state: Arc::new(state), torrents: tokio::sync::OnceCell::new(), mpv: std::sync::Mutex::new(None) });
             Ok(())
         })
