@@ -12,7 +12,17 @@ on:
   # Dry run: a PR touching this file, or a manual run (workflow_dispatch, on any branch), builds every installer (no release, no tag) and uploads them as workflow artifacts.
   pull_request:
     paths: [".github/workflows/immersion-release.yml"]
+  # Manual run. Without `release_tag`: dry run only. With `release_tag` (e.g. immersion-v0.4.0-rc2): also creates that tag on the
+  # commit being built and a DRAFT release holding the installers (the owner publishes it by hand from the Releases page).
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag to create for a draft release (empty = dry run only). Use an -rc tag unless the signing secrets exist."
+        required: false
+        default: ""
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
 
 permissions:
   contents: write
@@ -52,7 +62,7 @@ jobs:
           if [ -n "$S_LIC" ] && [ -n "$S_UPD" ] && [ -n "$S_KEY" ]; then
             echo "Using the repository secrets (production keys)."
             { echo "IMMERSION_LICENSE_PUBLIC_KEY=$S_LIC"; echo "IMMERSION_UPDATER_PUBLIC_KEY=$S_UPD"; echo "TAURI_SIGNING_PRIVATE_KEY=$S_KEY"; echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$S_PWD"; } >> "$GITHUB_ENV"
-          elif [[ "${GITHUB_REF_NAME}" == *-rc* || "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+          elif [[ "${RELEASE_TAG}" == *-rc* || "${GITHUB_EVENT_NAME}" == "pull_request" || ( "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && -z "${RELEASE_TAG}" ) ]]; then
             echo "::warning::No signing secrets: this RC is built with THROW-AWAY keys generated now (private halves discarded). Licences cannot be issued for it and its updates cannot chain to another build. NOT a production build."
             cd immersion
             cargo run -q -p licensing --bin licensectl -- keygen "$RUNNER_TEMP/lic"
@@ -108,10 +118,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: crates/app-tauri
-          tagName: ${{ github.event_name == 'push' && github.ref_name || '' }}
-          releaseName: "Immersion ${{ github.ref_name }}"
+          tagName: ${{ env.RELEASE_TAG }}
+          commitish: ${{ github.sha }}
+          releaseName: "Immersion ${{ env.RELEASE_TAG }}"
           releaseDraft: true
-          prerelease: ${{ contains(github.ref_name, '-rc') }}
+          prerelease: ${{ contains(env.RELEASE_TAG, '-rc') }}
           includeUpdaterJson: true
           args: ${{ matrix.args }} --features custom-protocol
       - name: Dry run — keep the installers and their SHA-256 as workflow artifacts
@@ -175,7 +186,7 @@ jobs:
           path: target/release/${{ matrix.file }}
 
   checksums:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     needs: build
     runs-on: ubuntu-24.04
     steps:
@@ -184,7 +195,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir assets && cd assets
-          gh release download "${{ github.ref_name }}" --repo "${{ github.repository }}" --pattern '*' 
+          gh release download "$RELEASE_TAG" --repo "${{ github.repository }}" --pattern '*' 
           rm -f SHA256SUMS.txt
           sha256sum * | tee SHA256SUMS.txt
-          gh release upload "${{ github.ref_name }}" SHA256SUMS.txt --repo "${{ github.repository }}" --clobber
+          gh release upload "$RELEASE_TAG" SHA256SUMS.txt --repo "${{ github.repository }}" --clobber

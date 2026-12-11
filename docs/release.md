@@ -64,6 +64,12 @@ l'application affiche alors un bandeau rouge « BUILD DE DÉVELOPPEMENT ». Comm
 * **macOS** : signature « Developer ID » + notarisation **obligatoires** hors App Store ; secrets `APPLE_*` du workflow. **Non faits** : le DMG n'est pas distribuable.
 * **Linux** : pas de signature de paquet ; l'intégrité repose sur `SHA256SUMS.txt` et sur la signature des mises à jour.
 
+## Release de test depuis un déclenchement manuel
+Actions → *Immersion — release installers* → *Run workflow* → champ `release_tag` (ex. `immersion-v0.4.0-rc2`) : la CI construit les trois
+installateurs, crée le tag sur le commit construit et une release **en brouillon** (préversion pour un tag `-rc`), puis ajoute `SHA256SUMS.txt`.
+Le propriétaire la publie à la main depuis la page Releases. Champ vide = essai à blanc (artefacts du run uniquement). Un tag sans `-rc` exige les
+secrets de signature.
+
 ## Release du dictionnaire
 Le dictionnaire (JMdict, CC BY-SA 4.0) est un asset **hébergé par le projet**, téléchargé uniquement sur clic de l'utilisateur.
 1. Actions → *Immersion — publish the dictionary asset* → *Run workflow*. Champs : `version` (facultatif), `languages` (`all` par défaut :
