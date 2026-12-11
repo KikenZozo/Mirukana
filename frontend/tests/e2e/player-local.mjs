@@ -29,6 +29,9 @@ await page.addInitScript(() => {
   const calls = (window.__calls = []);
   const SRT = (a, b) => `1\n00:00:0${a},000 --> 00:00:0${b},000\nこんにちは\n\n2\n00:00:05,000 --> 00:00:07,000\nありがとう\n`;
   window.__resync = 'ok';
+  // a webview that decodes the sound but not the video codec: the element reports no picture and raises no error
+  const realWidth = Object.getOwnPropertyDescriptor(HTMLVideoElement.prototype, 'videoWidth').get;
+  Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { get() { return window.__blind ? 0 : realWidth.call(this); } });
   const cuesOf = (text, second) => [{ start: 1, end: 4, primary: 'こんにちは', secondary: second ? 'Bonjour' : null }, { start: 5, end: 7, primary: 'ありがとう', secondary: second ? 'Merci' : null }];
   const h = {
     app_status: () => ({ license: { state: 'none' }, core_features: [], features: [], support_notice: { fr: '' }, machine_hash: 'x' }),
@@ -43,6 +46,7 @@ await page.addInitScript(() => {
     player_progress: () => ({}),
   };
   const nat = {
+    mpv_available: () => ({ available: true, reason: null }),
     local_subtitles: () => [{ name: 'Demo - 03.ja.srt', lang: 'ja', format: 'srt', size: 100 }, { name: 'Demo - 03.fr.srt', lang: 'fr', format: 'srt', size: 100 }],
     local_subtitle_read: (a) => ({ text: SRT(1, 4) + '\n#' + a.name }),
     subtitle_resync: () => { if (window.__resync === 'fail') throw 'ffmpeg est introuvable : installez-le pour resynchroniser, ou réglez le décalage à la main.'; return { offset: 2, drift: 0, t0: 1, t1: 7, score: 0.42 }; },
@@ -92,6 +96,30 @@ await page.evaluate(() => { document.getElementById('v').currentTime = 2; });
 await page.waitForFunction(() => document.getElementById('subs').textContent.includes('こんにちは'), null, { timeout: 5000 });
 ok(true, 'back to the original timing');
 
+// 2b. the transcript beside the picture and the line-by-line buttons
+ok((await page.locator('#tlist .tline').count()) === 2, 'the transcript lists the two lines');
+ok((await page.textContent('#tlist')).includes('こんにちは') && (await page.textContent('#tlist')).includes('0:05'), 'with their text and time');
+ok(await page.evaluate(() => document.querySelector('#tlist .tline.on')?.dataset.n === '0'), 'the line on screen is highlighted');
+await page.click('#tlist .tline[data-n="1"]');
+await page.waitForFunction(() => document.getElementById('v').currentTime >= 4.9, null, { timeout: 5000 });
+ok(true, 'clicking a line jumps to it (5 s)');
+await page.evaluate(() => document.getElementById('v').pause());
+await page.click('#prevl');
+await page.waitForFunction(() => { const t = document.getElementById('v').currentTime; return t >= 0.9 && t < 1.6; }, null, { timeout: 5000 });
+ok(true, 'previous goes back to the line before (1 s)');
+await page.evaluate(() => document.getElementById('v').pause());
+await page.click('#nextl');
+await page.waitForFunction(() => document.getElementById('v').currentTime >= 4.9, null, { timeout: 5000 });
+ok(true, 'next goes to the following line (5 s)');
+await page.fill('#tsearch', 'ありが');
+ok((await page.locator('#tlist .tline').count()) === 1, 'the search narrows the list');
+await page.fill('#tsearch', '');
+await page.click('#tt');
+ok(await page.evaluate(() => document.getElementById('transcript').hidden), 'the transcript can be hidden');
+await page.click('#tt');
+if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/player-local.png` });
+await page.evaluate(() => { document.getElementById('v').pause(); document.getElementById('v').currentTime = 2; });
+
 // 3. resynchronisation from the audio
 await page.click('#resync');
 await page.waitForFunction(() => document.getElementById('syncmsg').textContent.includes('décalés de +2,0 s'), null, { timeout: 5000 });
@@ -120,6 +148,16 @@ await page.waitForFunction(() => window.__calls.some((c) => c[0] === 'subtitle_s
 const q = (await called('subtitle_sources_search'))[0][1];
 ok(q.anilistId === 7 && q.episode === 3 && q.titles.native === 'デモ', 'the search uses the matched title and the episode: ' + JSON.stringify(q));
 ok((await called('catalog_media')).length === 1, 'the titles were read from the catalogue once');
+
+// 5. sound but no picture: no `error` event is raised, the page must say so instead of showing black
+await page.evaluate(() => { window.__blind = true; });
+await page.click('#back');
+await page.click('nav button[data-view=library]');
+await page.waitForSelector('#items button[data-i]'); await page.click('#items button[data-i]');
+await page.waitForSelector('#fallback:not([hidden])', { timeout: 8000 });
+ok((await page.textContent('#fallback')).includes('image de cette vidéo ne peut pas être affichée'), 'a video without decodable picture is reported, not left black');
+ok(await page.evaluate(() => document.getElementById('v').paused), 'the sound is stopped under the message');
+ok(await page.evaluate(() => !!document.getElementById('fbmpv') && !!document.getElementById('fbback')), 'the way out is offered: mpv with the picture, or another source');
 
 ok(errors.length === 0, 'no page error: ' + errors.join(' | '));
 await browser.close(); server.close();

@@ -119,7 +119,7 @@ fn the_player_subtitle_work_is_documented_and_has_its_tests() {
         assert!(tasks.contains(needle), "TASKS.md must mention `{needle}`");
     }
     let arch = read("../../docs/architecture.md");
-    for needle in ["subtitle_resync", "local_subtitles", "sub-delay", "alass"] {
+    for needle in ["subtitle_resync", "local_subtitles", "sub-delay", "alass", "video-health.js", "transcript.js"] {
         assert!(arch.contains(needle), "docs/architecture.md must mention `{needle}`");
     }
     let smoke = read("../../docs/smoke-windows/README.md");

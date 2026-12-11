@@ -83,6 +83,15 @@ Tout ce qui suit s'exécute **sans réseau**, sur le fichier que l'utilisateur a
 * **Pourquoi pas `alass`** : `alass-core` est sous GPL-3.0, le projet est MIT (et la libmpv embarquée est choisie LGPL pour la même raison). Cette version ne trouve
   ni coupure ni publicité retirée au milieu du film ; voir `TASKS.md`.
 
+## Vidéo sans image et transcript
+
+* **Son sans image** : quand la WebView décode l'audio mais pas le codec vidéo (HEVC/H.265, 10 bits sans extension système), l'élément `<video>` ne lève **aucune**
+  erreur et reste noir. `frontend/video-health.js` le détecte (métadonnées lues sans piste vidéo décodable, ou aucune image décodée après quelques secondes de lecture),
+  coupe le son et affiche le choix : ouvrir avec l'image dans mpv, ou une autre source. Le codec lui-même n'est pas lisible depuis la page : le message dit ce qui est probable.
+  Faire apparaître l'image dans la fenêtre pour ces fichiers exigerait un transcodage (ffmpeg) ou un rendu libmpv intégré : non fait.
+* **Transcript** (`frontend/transcript.js`) : liste des répliques à droite de l'image (heure, texte, 2ᵉ langue), réplique en cours surlignée et suivie, clic = saut,
+  recherche ; boutons et touches précédente (A), répéter (S), suivante (D), transcript (T).
+
 ## Sous-titres en ligne (Jimaku, miroir ajatt)
 
 Bouton « Sous-titres en ligne… » du lecteur (jamais en arrière-plan ; seuls le titre et le numéro d'épisode partent). `crates/core/src/subsources.rs` :

@@ -1,6 +1,8 @@
 import { call, mediaSrc, inTauri, listenMpv } from './api.js';
 import { createMpvPlayer, isJapanese } from './mpv.js';
 import { renderSubtitleResults } from './subtitles-online.js';
+import { renderTranscript, cueIndexAt, prevStart, nextStart, replayStart } from './transcript.js';
+import { pictureMissing, snapshot, missingPictureMessage } from './video-health.js';
 import { formatOffset, stepOffset, shiftCues, describeSync, localTracks } from './subsync.js';
 import { renderSources } from './sources.js';
 import { dictLanguagePicker, langNote, langName } from './langs.js';
@@ -345,15 +347,17 @@ function player(src, subs, meta, local = {}) {
         </aside>
         <div class="controls" id="controls"><input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Position">
           <div class="crow">
-            <button id="pp" title="Lecture / pause (espace)">▶</button><button id="m10" title="−10 s">⟲ 10</button><button id="p10" title="+10 s">10 ⟳</button>
+            <button id="pp" title="Lecture / pause (espace)">▶</button><button id="prevl" title="Réplique précédente (A)">⏮ Préc.</button><button id="repl" title="Répéter la réplique (S)">↺ Répéter</button><button id="nextl" title="Réplique suivante (D)">Suiv. ⏭</button><button id="m10" title="−10 s">⟲ 10</button><button id="p10" title="+10 s">10 ⟳</button>
             <span id="clock" class="clock">0:00 / 0:00</span><span class="spacer"></span>
             <label>Vitesse <select id="rate">${rates}</select></label>
             <button id="a" title="Début de la boucle">A</button><button id="b" title="Fin de la boucle">B</button><button id="ab">Boucle A-B : off</button>
             <button id="trt" aria-pressed="false">Traduction : off</button><button id="trs" title="Réglages de la traduction">⚙</button>
-            <button id="cc" title="Sous-titres (C)">CC</button>
+            <button id="tt" title="Transcript (T)" aria-pressed="true">Transcript</button><button id="cc" title="Sous-titres (C)">CC</button>
             <input id="vol" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume"><button id="fs" title="Plein écran (F)">⛶</button>
           </div></div>
-      </div></div>`;
+      </div>
+      <aside id="transcript" class="transcript"><div class="thead"><strong>Transcript (JP)</strong><span id="tcount" class="dim"></span></div>
+        <input id="tsearch" type="search" placeholder="Rechercher dans les répliques…" aria-label="Rechercher dans les répliques"><div id="tlist" class="tlist"></div></aside></div>`;
   }
   const v = mpvMode ? createMpvPlayer({ listen: listenMpv, call: (action, args) => (action === 'close' ? call('mpv_close') : call('mpv_control', { action, args })) }) : document.getElementById('v');
   const box = document.getElementById('subs'), dict = document.getElementById('dict');
@@ -496,8 +500,9 @@ function player(src, subs, meta, local = {}) {
     const m = document.getElementById('syncmsg'); if (m && !m.dataset.keep) m.textContent = sync ? describeSync(sync) : '';
   };
   // every new subtitle file starts from its own timing: the offsets of the previous one do not carry over
-  const setCues = (list, source) => { rawCues = list; sync = null; manual = 0; subSource = source; cues = list; box._key = null; if (mpvMode) v.subDelay(0); paintSync(); };
-  const reshift = () => { cues = shiftCues(rawCues, sync, manual); box._key = null; };
+  let onCues = () => {};   // the transcript redraws itself when the lines change (page player only)
+  const setCues = (list, source) => { rawCues = list; sync = null; manual = 0; subSource = source; cues = list; box._key = null; if (mpvMode) v.subDelay(0); paintSync(); onCues(); };
+  const reshift = () => { cues = shiftCues(rawCues, sync, manual); box._key = null; onCues(); };
   const nudge = (step) => { manual = step === 0 ? 0 : stepOffset(manual, step); if (step === 0) sync = null; if (mpvMode) v.subDelay(manual); else reshift(); const m = document.getElementById('syncmsg'); if (m) delete m.dataset.keep; paintSync(); };
   document.getElementById('sdm').onclick = () => nudge(-0.1); document.getElementById('sdp').onclick = () => nudge(0.1); document.getElementById('sdr').onclick = () => nudge(0);
   const rs = document.getElementById('resync');
@@ -622,6 +627,26 @@ function player(src, subs, meta, local = {}) {
   function pageControls() {
     const $ = (id) => document.getElementById(id);
     const stage = $('stage'), pp = $('pp'), seek = $('seek'), clock = $('clock'), drawer = $('drawer');
+    // ---- transcript beside the picture, and line-by-line navigation
+    const tlist = $('tlist'), tsearch = $('tsearch'), panel = $('transcript');
+    let activeN = -2;
+    const drawTranscript = () => { tlist.innerHTML = renderTranscript(cues, tsearch.value); $('tcount').textContent = cues.length ? `${cues.length} répliques` : ''; activeN = -2; markActive(); };
+    const markActive = () => {
+      const n = cueIndexAt(cues, v.currentTime);
+      if (n === activeN) return; activeN = n;
+      tlist.querySelectorAll('.tline.on').forEach((x) => x.classList.remove('on'));
+      const row = tlist.querySelector(`.tline[data-n="${n}"]`);
+      if (row) { row.classList.add('on'); if (!tsearch.value) row.scrollIntoView({ block: 'nearest' }); }
+    };
+    onCues = drawTranscript; drawTranscript();
+    v.addEventListener('timeupdate', markActive); v.addEventListener('seeked', markActive);
+    tsearch.oninput = drawTranscript;
+    tlist.addEventListener('click', (ev) => { const r = ev.target.closest('.tline'); if (r) { v.currentTime = +r.dataset.t; v.play().catch(() => {}); } });
+    const goTo = (t) => { if (t != null) { v.currentTime = t; v.play().catch(() => {}); } };
+    $('prevl').onclick = () => goTo(prevStart(cues, v.currentTime));
+    $('repl').onclick = () => goTo(replayStart(cues, v.currentTime));
+    $('nextl').onclick = () => goTo(nextStart(cues, v.currentTime));
+    $('tt').onclick = () => { panel.hidden = !panel.hidden; $('tt').setAttribute('aria-pressed', String(!panel.hidden)); };
     const fmt = (t) => { t = Math.max(0, Math.floor(t || 0)); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60; return `${h ? h + ':' + String(m).padStart(2, '0') : m}:${String(sec).padStart(2, '0')}`; };
     const paintPlay = () => { pp.textContent = v.paused ? '▶' : '⏸'; };
     v.addEventListener('play', paintPlay); v.addEventListener('pause', paintPlay); paintPlay();
@@ -652,6 +677,10 @@ function player(src, subs, meta, local = {}) {
       else if (k === 'ArrowRight') v.currentTime += e.shiftKey ? 10 : 5;
       else if (k === 'f' || k === 'F') $('fs').click();
       else if (k === 'c' || k === 'C') $('cc').click();
+      else if (k === 'a' || k === 'A') $('prevl').click();
+      else if (k === 's' || k === 'S') $('repl').click();
+      else if (k === 'd' || k === 'D') $('nextl').click();
+      else if (k === 't' || k === 'T') $('tt').click();
       else if (k === 'z' || k === 'Z') $('sdm').click();
       else if (k === 'x' || k === 'X') $('sdp').click();
       else if (k === 'Escape' && !dict.hidden) $('dclose')?.click();
@@ -659,21 +688,32 @@ function player(src, subs, meta, local = {}) {
     };
     document.addEventListener('keydown', onKey);
     // a format the page cannot decode: say so and offer the way out instead of a black rectangle
-    v.addEventListener('error', async () => {
-      const fb = $('fallback'), code = v.error && v.error.code;
+    let fallbackShown = false;
+    const showFallback = async (title, detail) => {
+      if (fallbackShown) return; fallbackShown = true;
+      v.pause();   // the soundtrack must not go on under a black rectangle
+      const fb = $('fallback');
       const mpvOk = await mpvReady();
       fb.hidden = false;
-      fb.innerHTML = `<strong style="font-size:20px">Cette vidéo ne peut pas être lue dans le lecteur intégré.</strong>
-        <span class="dim">${code === 3 || code === 4 ? 'Son format (codec vidéo ou audio, souvent HEVC ou audio DTS) n’est pas pris en charge ici.' : esc((v.error && v.error.message) || 'Erreur de lecture.')}</span>
-        <div class="row" style="justify-content:center;margin:6px 0 0">${mpvOk ? '<button id="fbmpv">Ouvrir dans mpv (fenêtre séparée)</button>' : ''}<button id="fbback">Choisir une autre source</button></div>
-        ${mpvOk ? '' : '<span class="dim">Les versions H.264 / AAC (x264) se lisent partout ; le HEVC dépend de votre carte graphique.</span>'}<span id="fberr" class="err"></span>`;
+      fb.innerHTML = `<strong style="font-size:20px">${esc(title)}</strong>
+        <span class="dim">${esc(detail)}</span>
+        <div class="row" style="justify-content:center;margin:6px 0 0">${mpvOk ? '<button id="fbmpv">Ouvrir avec l’image dans mpv (fenêtre séparée)</button>' : ''}<button id="fbback">Choisir une autre source</button></div>
+        ${mpvOk ? '' : '<span class="dim">Les versions H.264 / AAC (x264) 8 bits se lisent partout ; le HEVC dépend de votre carte graphique et des extensions vidéo de Windows.</span>'}<span id="fberr" class="err"></span>`;
       $('fbback').onclick = () => $('back').click();
       const go = $('fbmpv');
       if (go) go.onclick = async () => {
         const r = await openInMpv(local.path || src, heading);
         if (r === true) player(src, subs, meta, { ...local, mpv: true }); else $('fberr').textContent = String(r || 'mpv indisponible');
       };
+    };
+    v.addEventListener('error', () => {
+      const code = v.error && v.error.code;
+      showFallback('Cette vidéo ne peut pas être lue dans le lecteur intégré.', code === 3 || code === 4 ? 'Son format (codec vidéo ou audio, souvent HEVC ou audio DTS) n’est pas pris en charge ici.' : ((v.error && v.error.message) || 'Erreur de lecture.'));
     });
+    // The worse case raises no error at all: the sound plays, the picture stays black (video codec the webview cannot decode).
+    const checkPicture = () => { if (pictureMissing(snapshot(v))) showFallback('L’image de cette vidéo ne peut pas être affichée ici.', missingPictureMessage()); };
+    v.addEventListener('loadedmetadata', checkPicture);
+    v.addEventListener('timeupdate', checkPicture);
     $('back').addEventListener('click', () => { if (document.fullscreenElement) document.exitFullscreen(); });
   }
 }
