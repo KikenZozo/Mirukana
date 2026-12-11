@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "addon-protocol"
-version = "0.4.0-1"
+version = "0.4.0-2"
 dependencies = [
  "futures",
  "immersion-platform",
@@ -21,7 +21,7 @@ dependencies = [
 
 [[package]]
 name = "addon-sdk"
-version = "0.4.0-1"
+version = "0.4.0-2"
 dependencies = [
  "addon-protocol",
  "axum",
@@ -96,7 +96,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app-tauri"
-version = "0.4.0-1"
+version = "0.4.0-2"
 dependencies = [
  "addon-protocol",
  "base64 0.22.1",
@@ -2256,7 +2256,7 @@ dependencies = [
 
 [[package]]
 name = "immersion-commands"
-version = "0.4.0-1"
+version = "0.4.0-2"
 dependencies = [
  "addon-protocol",
  "async-trait",
@@ -2271,7 +2271,7 @@ dependencies = [
 
 [[package]]
 name = "immersion-core"
-version = "0.4.0-1"
+version = "0.4.0-2"
 dependencies = [
  "addon-protocol",
  "async-trait",
@@ -2291,7 +2291,7 @@ dependencies = [
 
 [[package]]
 name = "immersion-mpv"
-version = "0.4.0-1"
+version = "0.4.0-2"
 dependencies = [
  "libc",
  "libloading 0.8.9",
@@ -2302,7 +2302,7 @@ dependencies = [
 
 [[package]]
 name = "immersion-native"
-version = "0.4.0-1"
+version = "0.4.0-2"
 dependencies = [
  "addon-protocol",
  "addon-sdk",
@@ -2325,7 +2325,7 @@ dependencies = [
 
 [[package]]
 name = "immersion-platform"
-version = "0.4.0-1"
+version = "0.4.0-2"
 dependencies = [
  "async-trait",
  "js-sys",
@@ -2340,7 +2340,7 @@ dependencies = [
 
 [[package]]
 name = "immersion-torrent"
-version = "0.4.0-1"
+version = "0.4.0-2"
 dependencies = [
  "addon-protocol",
  "anyhow",
@@ -2360,7 +2360,7 @@ dependencies = [
 
 [[package]]
 name = "immersion-web"
-version = "0.4.0-1"
+version = "0.4.0-2"
 dependencies = [
  "base64 0.22.1",
  "immersion-commands",
@@ -3016,7 +3016,7 @@ dependencies = [
 
 [[package]]
 name = "licensing"
-version = "0.4.0-1"
+version = "0.4.0-2"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
