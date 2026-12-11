@@ -66,12 +66,14 @@ l'application affiche alors un bandeau rouge « BUILD DE DÉVELOPPEMENT ». Comm
 
 ## Release du dictionnaire
 Le dictionnaire (JMdict, CC BY-SA 4.0) est un asset **hébergé par le projet**, téléchargé uniquement sur clic de l'utilisateur.
-1. Actions → *Immersion — publish the dictionary asset* → *Run workflow* (champ `version` facultatif : par défaut la date du dictionnaire).
-   Le workflow télécharge la release officielle `jmdict-simplified` (anglais), exécute `scripts/build_dictionary_release.py`
-   (réduction aux champs utiles + gzip, ≈ 9 Mo), crée la release GitHub `dictionary` avec `jmdict.json.gz`, `manifest.json` (SHA-256, taille,
-   licence) et `ATTRIBUTION.txt`, puis re-télécharge l'asset pour vérifier le SHA-256 (échoue si le dépôt est privé).
+1. Actions → *Immersion — publish the dictionary asset* → *Run workflow*. Champs : `version` (facultatif), `languages` (`all` par défaut :
+   JMdict multilingue), `publish` (**`false` par défaut** = essai à blanc : l'asset est construit, testé sur données réelles et attaché à
+   l'exécution, rien n'est publié). Le workflow télécharge `jmdict-simplified` et les accents de hauteur Kanjium (CC BY-SA 4.0), exécute les tests du
+   constructeur, `scripts/build_dictionary_release.py` (format 2 : entrées, accents ; échoue si la fusion d'accents est insuffisante), puis les tests
+   `dictionary_engine` sur l'asset réel. Avec `publish=true` seulement : création de la release GitHub `dictionary` (`jmdict.json.gz`, `manifest.json`,
+   `ATTRIBUTION.txt`) et re-téléchargement pour vérifier le SHA-256 (échoue si le dépôt est privé).
 2. L'URL du manifeste est `DEFAULT_MANIFEST_URL` (`core/src/dict_install.rs`) ; variable de dev `IMMERSION_DICT_MANIFEST_URL`.
-3. À la main (si besoin) : `python3 scripts/build_dictionary_release.py <jmdict-eng-X.json> <version> <url_de_base> <dossier>`, puis téléverser les 3 fichiers.
+3. À la main (si besoin) : `python3 scripts/build_dictionary_release.py <jmdict-all.json> <version> <url_de_base> <dossier> [accents.txt]`, puis téléverser les 3 fichiers.
 4. L'attribution (« JMdict © EDRDG, CC BY-SA 4.0 ») est affichée dans Réglages → Dictionnaire et dans les CGU ; ne jamais la retirer.
 5. Vérifier depuis une installation propre : Réglages → *Télécharger* → installation en quelques secondes, recherche hors-ligne. Si l'asset est absent ou le dépôt privé, l'application affiche un message clair (jamais une erreur 404 brute).
 

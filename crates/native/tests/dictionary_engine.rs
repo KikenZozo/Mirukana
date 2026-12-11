@@ -308,3 +308,29 @@ async fn the_real_dictionary_keeps_its_hand_checked_cuts() {
         assert_eq!(got.join(" | "), expected, "{line}");
     }
 }
+
+/// The asset built with the Kanjium accents: the common words have a pitch (`EXPECT_PITCH=1`).
+#[tokio::test]
+#[ignore = "needs the real dictionary asset"]
+async fn the_real_dictionary_has_pitch_when_it_should() {
+    if std::env::var("EXPECT_PITCH").is_err() {
+        return;
+    }
+    let path = std::env::var("DICT_ASSET").expect("DICT_ASSET=/path/to/jmdict.json.gz");
+    let db: Arc<dyn StorageBackend> = Arc::new(NativeStorageBackend::open_in_memory().unwrap());
+    let raw = std::process::Command::new("gzip").args(["-dc", &path]).output().expect("gzip").stdout;
+    let info = import_jmdict(&raw[..], &*db, "real", "CC BY-SA 4.0").await.unwrap();
+    assert!(info.pitch, "the asset carries pitch accents");
+    let d = Dictionary::open(db).await.unwrap().unwrap();
+    let mut with = 0;
+    let words = ["食べる", "飲む", "学校", "日本語", "猫", "犬", "先生", "今日", "新幹線", "友達"];
+    for w in words {
+        let l = d.lookup(w, 0, None).await.unwrap();
+        let p = l.entries.first().map(|e| e.pitch.clone()).unwrap_or_default();
+        println!("{w}: {:?}", p.iter().map(|p| (p.reading.as_str(), p.downsteps.clone())).collect::<Vec<_>>());
+        if !p.is_empty() {
+            with += 1;
+        }
+    }
+    assert!(with >= 8, "only {with}/{} common words have a pitch accent", words.len());
+}

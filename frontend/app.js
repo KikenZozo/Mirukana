@@ -3,6 +3,7 @@ import { createMpvPlayer, isJapanese } from './mpv.js';
 import { renderSubtitleResults } from './subtitles-online.js';
 import { renderSources } from './sources.js';
 import { dictLanguagePicker, langNote, langName } from './langs.js';
+import { renderLookup } from './dict-card.js';
 import { renderOverlay, shouldAutoTranslate, renderTranslationSettings, consentText } from './translation.js';
 
 const $view = document.getElementById('view');
@@ -438,39 +439,47 @@ function player(src, subs, meta, local = {}) {
   document.getElementById('trs').onclick = () => { const set = document.getElementById('trset'); set.hidden = !set.hidden; if (!set.hidden) trSettings(); };
   call('translate_prefs_get').then((p) => { tr.prefs = p; tr.enabled = !!p.overlay; trPaint(); tr.draw(); }).catch(() => {});
   let resumeAfter = false;   // the picture was playing when a word was clicked: it goes on when the card is closed
-  box.addEventListener('click', async (ev) => {
-    const s = ev.target.closest('span[data-i]'); if (!s) return;
-    if (!v.paused) { resumeAfter = true; v.pause(); }
+  const closeCard = () => { dict.hidden = true; box.querySelectorAll('span.hit').forEach((x) => x.classList.remove('hit')); if (resumeAfter) { resumeAfter = false; v.play(); } };
+  // The word under the click: the dictionary segments the sentence and answers with the word that contains the clicked
+  // character (clicking 幹 of 新幹線 gives 新幹線), its dictionary form when it is inflected, every entry for it and the pitch accent.
+  const showWord = async (idx, span) => {
     const sentence = box._text;
     try {
-      const lk = await call('dictionary_lookup', { text: box._text, charIdx: +s.dataset.i });
-      const r = lk.entry;
+      const lk = await call('dictionary_lookup', { text: sentence, charIdx: idx, ...(span ? { start: span[0], end: span[1] } : {}) });
+      box.querySelectorAll('span[data-i]').forEach((x) => x.classList.toggle('hit', !!lk.token && +x.dataset.i >= lk.token.start && +x.dataset.i < lk.token.end));
       dict.hidden = false;
-      const dl = r ? await call('dict_langs_get').catch(() => null) : null;
+      const dl = lk.installed && !lk.outdated ? await call('dict_langs_get').catch(() => null) : null;
       const chosen = dl?.selected?.[0] || 'eng';
-      dict.innerHTML = r ? `<strong>${esc(r.expression)}</strong> 【${esc(r.reading)}】<span class="pill" title="Langue de la définition">${esc(langName(r.langs?.[0] || chosen))}</span><ul>${r.glosses.slice(0, 5).map((g) => `<li>${esc(g)}</li>`).join('')}</ul>
-          ${r.langs ? `<div class="dim">${esc(langNote(r.langs, chosen))}</div>` : ''}
-          <div class="row" style="margin:6px 0 0">${dl && dl.available.length > 1 ? dictLanguagePicker(dl.available, dl.selected, { compact: true }) : ''}</div>
-          <button id="savew">＋ Sauvegarder le mot</button> <span id="saved" class="good"></span>`
-        : lk.installed ? '<span class="dim">Aucune entrée pour ce mot (cliquez au début d’un mot).</span>'
-        : `<span class="dim">Aucun dictionnaire importé. <button id="imp">Importer un dictionnaire…</button></span>`;
-      dict.insertAdjacentHTML('afterbegin', '<button class="x" id="dclose" title="Fermer">✕</button>');
-      document.getElementById('dclose').onclick = () => { dict.hidden = true; if (resumeAfter) { resumeAfter = false; v.play(); } };
-      const imp = document.getElementById('imp'); if (imp) imp.onclick = () => call('dictionary_import');
+      const used = [...new Set((lk.entries || []).flatMap((e) => e.senses.map((x) => x.lang)))];
+      dict.innerHTML = `<button class="x" id="dclose" title="Fermer">✕</button>${renderLookup(lk, { language: lk.entries?.length ? chosen : '', note: lk.entries?.length ? langNote(used, chosen) : '' })}
+        ${dl && dl.available.length > 1 ? `<div class="row dlangrow">${dictLanguagePicker(dl.available, dl.selected, { compact: true })}</div>` : ''}<div id="analysis"></div>`;
+      document.getElementById('dclose').onclick = closeCard;
+      const go = document.getElementById('dgo'); if (go) go.onclick = () => document.querySelector('nav button[data-view=settings]').click();
+      const up = document.getElementById('dupdate');
+      if (up) up.onclick = async () => {
+        const m = document.getElementById('dupmsg'); up.disabled = true;
+        try { m.textContent = 'Téléchargement…'; await call('dict_check'); await call('dict_install'); showWord(idx, span); } catch (e) { m.textContent = String(e); up.disabled = false; }
+      };
+      dict.querySelectorAll('.alt').forEach((b) => (b.onclick = () => showWord(idx, [+b.dataset.start, +b.dataset.end])));
       const dlang = document.getElementById('dlang');
-      if (dlang) dlang.onchange = async (ev2) => { await call('dict_langs_set', { langs: [ev2.target.value] }); s.click(); };   // same word, other language
-      const an = document.createElement('div'); an.id = 'analysis'; dict.appendChild(an);
-      if (lk.installed) call('sentence_analysis', { text: sentence, charIdx: +s.dataset.i }).then((a) => {
+      if (dlang) dlang.onchange = async (ev2) => { await call('dict_langs_set', { langs: [ev2.target.value] }); showWord(idx, span); };   // same word, other language
+      const an = document.getElementById('analysis');
+      if (lk.installed && !lk.outdated) call('sentence_analysis', { text: sentence, charIdx: idx }).then((a) => {
         an.innerHTML = `<hr><div class="dim">Phrase analysée <span class="badge">Bêta</span></div><div class="sent">${a.tokens.map((t, i) => `<span class="tok ${i === a.clicked_token ? 'hit' : ''}" title="${esc(t.pos)}${t.gloss ? ' — ' + esc(t.gloss) : ''}">${t.reading && t.surface !== t.reading ? `<ruby>${esc(t.surface)}<rt>${esc(t.reading)}</rt></ruby>` : esc(t.surface)}</span>`).join('')}</div>
           ${a.points.length ? `<ul>${a.points.map((p) => `<li><strong>${esc(p.pattern)}</strong> (N${p.jlpt}) — ${esc(p.meaning_fr)}</li>`).join('')}</ul>` : ''}
           ${a.estimated_jlpt ? `<div class="dim">Niveau estimé de la structure : N${a.estimated_jlpt}</div>` : ''}<div class="dim">Analyse approximative — utilise le dictionnaire et des règles, pas un analyseur morphologique complet.</div>`;
       }).catch((er) => { an.innerHTML = isLocked(er) ? `<hr>${lockedBox('Analyse grammaticale de la phrase (bêta)')}` : ''; wireLocked(); });
-      const sv = document.getElementById('savew');
-      if (sv) sv.onclick = async () => {
-        await call('flashcard_add', { card: { word: r.expression, reading: r.reading, meaning: r.glosses.slice(0, 3).join('; '), sentence, timestamp_secs: v.currentTime, series: series || '', jlpt: meta?.jlpt?.level ? +String(meta.jlpt.level).replace(/\D/g, '') || null : null } });
-        document.getElementById('saved').textContent = 'Mot sauvegardé ✓';
-      };
+      dict.querySelectorAll('[data-save]').forEach((sv) => (sv.onclick = async () => {
+        const r = lk.entries[+sv.dataset.save], glosses = r.senses.flatMap((x) => x.glosses);
+        await call('flashcard_add', { card: { word: r.expression, reading: r.reading, meaning: glosses.slice(0, 3).join('; '), sentence, timestamp_secs: v.currentTime, series: series || '', jlpt: meta?.jlpt?.level ? +String(meta.jlpt.level).replace(/\D/g, '') || null : null } });
+        sv.textContent = '✓'; sv.disabled = true; sv.title = 'Mot sauvegardé';
+      }));
     } catch (e) { dict.hidden = false; dict.textContent = e; }
+  };
+  box.addEventListener('click', async (ev) => {
+    const s = ev.target.closest('span[data-i]'); if (!s) return;
+    if (!v.paused) { resumeAfter = true; v.pause(); }
+    showWord(+s.dataset.i, null);
   });
   const load = async () => {
     // the empty option means "none" (`+''` is 0, which would silently pick the first track)
@@ -721,7 +730,8 @@ async function goalsSection() {
 async function dictionaryPanel(target) {
   const d = await call('dict_status');
   target.innerHTML = `<h2>Dictionnaire japonais</h2>
-    ${d.installed ? `<div class="panel">Installé — version ${esc(d.installed.version)} (${d.installed.entries || '?'} entrées). Fonctionne hors ligne.
+    ${d.installed ? `<div class="panel">Installé — version ${esc(d.installed.version)} (${d.installed.entries || '?'} entrées${(d.installed.format || 1) >= 2 ? (d.installed.pitch ? ', avec accents de hauteur' : ', sans accents de hauteur') : ''}). Fonctionne hors ligne.
+        ${(d.installed.format || 1) < 2 ? '<div class="hint"><strong>Ancienne version du dictionnaire.</strong> Elle n’a qu’une définition par mot, ni courbes de hauteur, ni détection des mots composés. Cliquez sur « Vérifier les mises à jour » puis « Mettre à jour » : le téléchargement ne se fait que sur votre clic.</div>' : ''}
         <div class="row" style="margin-top:8px" id="dlangbox"></div>
         <div class="row" style="margin-top:8px"><button id="dcheck">Vérifier les mises à jour</button><span id="dmsg" class="dim"></span></div></div>`
       : `<div class="panel">Aucun dictionnaire installé. Dictionnaire japonais multilingue (anglais, français, allemand, russe, espagnol…) basé sur JMdict (licence CC BY-SA).

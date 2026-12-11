@@ -25,3 +25,4 @@ settings.json
 
 # libmpv staged for the Windows installer (scripts/fetch_libmpv_windows.ps1)
 crates/app-tauri/libmpv/
+scripts/__pycache__/

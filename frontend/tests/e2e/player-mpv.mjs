@@ -42,7 +42,9 @@ async function session(mpvAvailable) {
       anime_subtitles: () => ({ items: [] }),
       anime_streams: (a) => ({ queried: 1, failures: [], partial: false, ids: [], id_mapping: 'ok', outcome: { all: [{ url: 'http://127.0.0.1:9/ep.mkv' }], shown: [0], locked: false, meta: [{ resolution: 1080 }], views: [{ label: '1080p', addon_id: 'a', playable: true }] } }),
       flags_list: () => [], dict_status: () => ({ installed: { version: '1' } }), dict_langs_get: () => ({ selected: ['eng'], available: ['eng'], max: 5 }),
-      dictionary_lookup: () => ({ installed: true, entry: { expression: '猫', reading: 'ねこ', glosses: ['cat'], langs: ['eng'] } }),
+      dictionary_lookup: () => ({ installed: true, outdated: false, token: { start: 0, end: 1, surface: '猫' }, alternatives: [], entry: null,
+        entries: [{ id: 1, expression: '猫', headword: '猫', reading: 'ねこ', common: true, tags: [], deinflection: [], forms: [], readings: [{ text: 'ねこ', common: true, downsteps: [1] }], pitch: [],
+          senses: [{ pos: ['n'], field: [], misc: [], info: [], glosses: ['cat'], lang: 'eng' }] }] }),
       sentence_analysis: () => { throw 'supporter_feature:grammar_analysis'; },
       translate_prefs_get: () => ({ ...state }),
       translate_prefs_set: (a) => { for (const k of ['overlay', 'target', 'machine', 'auto']) if (k in a) state[k] = a[k]; return { ...state }; },
@@ -93,11 +95,14 @@ async function session(mpvAvailable) {
   await page.evaluate(() => { __emit({ event: 'property', name: 'time-pos', value: '12.5' }); __emit({ event: 'property', name: 'sub-text', value: '猫が好きです。' }); });
   await page.waitForFunction(() => document.querySelectorAll('#subs .jp span').length === 7);
   ok((await page.textContent('#mpvtime')).includes('0:12 / 24:00'), 'clock: ' + await page.textContent('#mpvtime'));
-  // click a character: pauses mpv, dictionary shows
+  // click a character: pauses mpv (it is playing: mpv says so), dictionary shows
+  await page.evaluate(() => __emit({ event: 'property', name: 'pause', value: 'no' }));
   await page.click('#subs .jp span[data-i="0"]');
-  await page.waitForSelector('#dict:not([hidden]) strong');
+  await page.waitForSelector('#dict:not([hidden]) .dentry');
   ok((await calls('mpv_control')).some((c) => c[1].action === 'pause' && c[1].args.value === true), 'clicking a subtitle pauses mpv');
   ok((await page.textContent('#dict')).includes('猫') && (await page.textContent('#dict')).includes('cat'), 'dictionary entry shown');
+  if (process.env.SHOT) { await page.setViewportSize({ width: 1100, height: 800 }); await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.SHOT}/player-mpv-dict.png` }); }
+  await page.click('#dclose');   // the card floats over the toolbar in this layout: closing it is part of the gesture
   // second language
   await page.selectOption('#os', 't:2');
   ok((await calls('mpv_control')).some((c) => c[1].action === 'track' && c[1].args.kind === 'secondary-sid' && c[1].args.id === 2), 'choosing the 2nd language sets secondary-sid');

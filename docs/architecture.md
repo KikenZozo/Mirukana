@@ -155,6 +155,26 @@ est bien plus complet en anglais : un sens sans définition française garde don
 Le jeu publié doit être construit avec `scripts/build_dictionary_release.py` sur le fichier **multilingue** (`jmdict-all`) ; une installation plus
 ancienne (anglais seul) se voit proposer la mise à jour dès que le manifeste annonce des langues qu'elle n'a pas.
 
+## Dictionnaire v2 (format 2) : entrées, désinflexion, segmentation, accents
+
+* **Stockage** : `dict_entries` (clé = id JMdict, valeur = JSON compact `{k:[forme],r:[forme],s:[sens]}` ; une forme porte texte, « courant », étiquettes,
+  restriction à des kanji et chute d'accent ; un sens porte POS, champs, sens, renvois et définitions par langue) et `dict_terms` (clé = graphie ou
+  lecture, valeur = ids classés, 30 au plus : courant, forme principale, `uk`, graphies rares rétrogradées). `dict_meta/info` porte `format` (2) et
+  `pitch`. Une installation de l'ancien format se lit comme format 1 : `dictionary_lookup` répond `outdated: true` et l'interface propose la mise à jour.
+* **Désinflexion** (`core::deinflect`) : table de règles générée depuis les rangées de kana, recherche en largeur (profondeur 9) ; couvre la forme polie,
+  négation, passé, te, tara/tari/ba, volitive, impérative, potentielle, passive, causative, causative-passive, -tai, -sou, -sugiru, -yasui/-nikui,
+  ている et auxiliaires (しまう, おく, みる, いく, くる, あげる, くれる, もらう), contractions (ちゃう, とく, てる), adjectifs, する/来る, 行く, ある.
+  Chaque candidat garde sa chaîne d'étiquettes et n'est accepté que si l'entrée a la bonne catégorie grammaticale.
+* **Segmentation** (`Dictionary::lookup`/`segment`) : à chaque position on cherche toutes les portées (jusqu'à 14 caractères) dont le texte, ou sa forme de
+  dictionnaire, existe ; une **programmation dynamique** choisit le découpage de score maximal (longueur², bonus « courant », pénalités pour expressions
+  figées, kana isolés, flexions de kana pur, bonus pour les vraies particules, suites de katakana inconnues d'un seul tenant). Cliquer **n'importe quel
+  caractère** d'un mot (新幹線) donne le mot entier ; les portées concurrentes sont proposées en « alternatives ». `grammar::analyze` utilise la même coupe.
+* **Accents de hauteur** : fusionnés à la construction depuis Kanjium (`accents.txt`, CC BY-SA 4.0 ; la source figure dans `ATTRIBUTION`), par
+  (kanji, lecture) puis, pour les mots écrits en kana, par lecture. Le constructeur échoue sous 50 000 paires ou 30 % de couverture des mots courants.
+  L'interface (`frontend/pitch.js`) trace la courbe par mores.
+* **Publication** : `immersion-dictionary.yml` construit l'asset, exécute les tests sur données réelles (`#[ignore]`, `DICT_ASSET=… EXPECT_PITCH=1`) et
+  n'écrit la release publique `dictionary` que si l'entrée `publish` vaut `true` (essai à blanc par défaut : l'asset reste attaché à l'exécution).
+
 ## Traduction de la phrase (overlay)
 
 Un petit calque translucide (activable/désactivable, mémorisé par profil) affiche la traduction de la phrase en cours. Sources, dans l'ordre :
@@ -202,7 +222,7 @@ le store de licence chiffré, le parcours de dossiers, la génération d'aléa (
 * **Interface** (pas de `query(filter)` générique) : `list(collection, préfixe)` + clés composées `{profil:012}:{id}` ; les agrégations (totaux, objectifs, séries) se font en Rust sur la liste préfixée. Conséquence : une requête qui n'est pas un préfixe de clé coûte une lecture de la collection ; acceptable aux volumes visés (profil, flashcards, stats journalières) ; à revoir si une collection dépasse ~10⁵ documents.
 * **Dictionnaire** : un document par terme (meilleure entrée pré-calculée à l'installation : commun d'abord, puis forme primaire) ⇒ une recherche = un `get`. 219 330 entrées ≈ 600 000 termes.
 * **Migration** : les bases SQL des itérations précédentes ne sont **pas** migrées (aucune version publiée). Un dictionnaire SQLite utilisateur (ancien format) est converti à l'import.
-* **Limite assumée** : l'adaptateur web écrit **la collection entière** à chaque modification (JSON) : correct pour les petites collections, **lourd pour `dict_terms`** (≈ 80 Mo de JSON). Écriture incrémentale (un fichier par clé, ou IndexedDB) = travail de l'itération 7.
+* **Limite assumée** : l'adaptateur web écrit **la collection entière** à chaque modification (JSON) : correct pour les petites collections, **lourd pour `dict_terms` et `dict_entries`** (plusieurs dizaines de Mo de JSON chacune). Écriture incrémentale (un fichier par clé, ou IndexedDB) = travail de l'itération 7.
 
 ### Garde-fou CI
 `scripts/check_wasm_purity.sh` (job `check-wasm`, et test `ca3_ca12_…` dans `immersion-native/tests/platform.rs`) échoue si `core` dépend,

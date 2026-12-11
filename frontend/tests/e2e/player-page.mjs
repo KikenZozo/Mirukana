@@ -39,7 +39,17 @@ await page.addInitScript(() => {
     anime_streams: (a) => ({ queried: 1, failures: [], partial: false, ids: ['kitsu:1:' + a.episode], id_mapping: 'unknown', outcome: { all: [{ url: '/t.webm' }], shown: [0], locked: false, meta: [{ resolution: 1080, seeders: 42, size: 1.4e9 }], views: [{ label: '1080p', addon_id: 'a', playable: true }] } }),
     subtitles_load: (a) => (a.secondaryUrl ? cues.map((c) => ({ ...c, secondary: 'Beau temps (piste)' })) : cues),
     flags_list: () => [], dict_status: () => ({ installed: { version: '1' } }), dict_langs_get: () => ({ selected: ['eng'], available: ['eng'], max: 5 }),
-    dictionary_lookup: () => ({ installed: true, entry: { expression: '今日', reading: 'きょう', glosses: ['today'], langs: ['eng'] } }), sentence_analysis: () => { throw 'supporter_feature:grammar_analysis'; },
+    dictionary_lookup: (a) => {
+      const sense = (pos, glosses, misc = []) => ({ pos, field: [], misc, info: [], glosses, lang: 'eng' });
+      const day = { id: 1, expression: '今日', headword: '今日', reading: 'きょう', common: true, tags: [], deinflection: [], forms: [{ text: 'けふ', kind: 'kana', common: false, tags: ['ok'] }],
+        readings: [{ text: 'きょう', common: true, downsteps: [1] }, { text: 'こんにち', common: false, downsteps: [0] }], pitch: [],
+        senses: [sense(['n-adv', 'n-t'], ['today', 'this day']), sense(['n-adv', 'n-t'], ['these days', 'recently']), sense(['n'], ['present age'], ['uk'])] };
+      const short = a.start === 1 && a.end === 2;
+      return { installed: true, outdated: false, token: short ? { start: 1, end: 2, surface: 'は' } : { start: 0, end: 2, surface: '今日' },
+        entries: short ? [{ ...day, expression: 'は', reading: 'は', headword: 'は', readings: [{ text: 'は', common: true, downsteps: [] }], forms: [], senses: [sense(['prt'], ['topic marker'])] }] : [day],
+        alternatives: short ? [{ start: 0, end: 2, surface: '今日' }] : [{ start: 0, end: 1, surface: '今' }],
+        entry: { expression: '今日', reading: 'きょう', glosses: ['today'], langs: ['eng'] } };
+    }, sentence_analysis: () => { throw 'supporter_feature:grammar_analysis'; },
     translate_prefs_get: () => ({ ...state }),
     translate_prefs_set: (a) => { for (const k of ['overlay', 'target', 'machine', 'auto']) if (k in a) state[k] = a[k]; if (a.machine === false) state.auto = false; return { ...state }; },
     translate_sentence: (a) => { if (!state.machine) throw 'machine translation is off'; if (a.text.includes('quota')) throw 'quota'; return { text: 'TR:' + a.text, cached: false }; },
@@ -72,13 +82,25 @@ ok(true, 'subtitle line displayed while playing');
 ok(await page.evaluate(() => !!document.querySelector('#stage #subs') && !!document.querySelector('#stage #dict') && !!document.querySelector('#stage video')), 'video, clickable subtitles and dictionary are one surface (inside the stage)');
 ok(!(await page.evaluate(() => window.__calls.some((c) => c[0] === 'mpv_open'))), 'the video plays in the application window, mpv is not opened');
 { // click a word: the video pauses, the card opens over the picture; closing it resumes
-  await page.click('#subs .jp span[data-i="0"]'); await page.waitForSelector('#dict:not([hidden]) strong');
+  await page.click('#subs .jp span[data-i="0"]'); await page.waitForSelector('#dict:not([hidden]) .dentry');
   ok(await page.evaluate(() => document.getElementById('v').paused), 'clicking a subtitle pauses the picture');
   ok((await page.textContent('#dict')).includes('今日') && (await page.textContent('#dict')).includes('today'), 'dictionary card shown in the player');
+  // the card of a Jitendex-class dictionary: several senses grouped under their part of speech, pitch curves, other readings
+  ok((await page.locator('#dict .dsenses li').count()) === 3, 'every sense of the entry is listed (3)');
+  ok((await page.locator('#dict .dgroup').count()) === 2, 'senses grouped by part of speech (2 groups)');
+  ok((await page.textContent('#dict .dpos')).includes('nom adverbial'), 'part of speech in French');
+  ok((await page.locator('#dict svg.pitchsvg').count()) === 2, 'a pitch curve per reading (きょう, こんにち)');
+  ok(await page.evaluate(() => document.querySelector('#dict svg.pitchsvg.atamadaka .pl').getAttribute('points').split(' ').length === 3), 'curve has a point per mora and one for the particle');
+  ok((await page.textContent('#dict')).includes('généralement en kana') && (await page.textContent('#dict')).includes('Autres formes'), 'misc tags and other forms shown');
+  ok(await page.evaluate(() => [...document.querySelectorAll('#subs .jp span.hit')].map((x) => x.textContent).join('') === '今日'), 'the words found are highlighted in the subtitle');
+  // another cut of the same text: asks for exactly that span
+  await page.click('#dict .alt:not(.on)'); await page.waitForSelector('#dict .alt.on');
+  ok(await page.evaluate(() => window.__calls.filter((c) => c[0] === 'dictionary_lookup').some((c) => c[1].start === 0 && c[1].end === 1)), 'choosing an alternative cut asks for that span');
+  await page.click('#subs .jp span[data-i="0"]'); await page.waitForSelector('#dict .dentry');
   if (process.env.SHOT) {   // `SHOT=/dir node frontend/tests/e2e/player-page.mjs`: pictures of the player to look at
     await page.setViewportSize({ width: 1280, height: 800 }); await page.waitForTimeout(500); await page.screenshot({ path: `${process.env.SHOT}/player-dict.png` });
     await page.click('#dclose'); await page.click('#cc'); await page.waitForTimeout(500); await page.screenshot({ path: `${process.env.SHOT}/player-drawer.png` }); await page.click('#cc');
-    await page.click('#subs .jp span[data-i="0"]'); await page.waitForSelector('#dict:not([hidden]) strong');
+    await page.click('#subs .jp span[data-i="0"]'); await page.waitForSelector('#dict:not([hidden]) .dentry');
   }
   await page.click('#dclose');
   ok(await page.evaluate(() => document.getElementById('dict').hidden && !document.getElementById('v').paused), 'closing the card resumes playback');

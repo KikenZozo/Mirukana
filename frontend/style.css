@@ -108,14 +108,15 @@ svg.chart rect { fill:var(--acc); } svg.chart text { fill:var(--dim); font-size:
 #subs .jp { display:inline-block; pointer-events:auto; font-size:clamp(22px,2.7vw,40px); line-height:1.35; font-weight:600; cursor:pointer; padding:2px 10px; border-radius:10px;
   color:#fff; text-shadow:0 0 3px #000,0 0 8px #000,0 2px 14px #000; background:rgba(0,0,0,.28); }
 #subs .jp span { border-radius:4px; transition:background .08s; } #subs .jp span:hover { background:rgba(139,108,255,.85); text-shadow:none; }
+#subs .jp span.hit { background:rgba(139,108,255,.6); text-shadow:none; box-shadow:0 2px 0 #fff inset; }
 #subs .sec { display:inline-block; margin-top:6px; font-size:clamp(14px,1.5vw,20px); color:#d7dcec; text-shadow:0 0 3px #000,0 1px 8px #000; background:rgba(0,0,0,.28); padding:2px 10px; border-radius:8px; }
 .compact #subs .jp { font-size:20px; }
 
 /* dictionary: a card over the picture, inside the player (also in full screen) */
-#dict.dictpop, .stage #dict { position:absolute; right:18px; top:64px; bottom:auto; width:min(400px,calc(100% - 36px)); max-height:calc(100% - 200px); overflow:auto; z-index:6; padding:16px 18px; margin:0;
+#dict.dictpop, .stage #dict { position:absolute; right:18px; top:64px; bottom:auto; width:min(460px,calc(100% - 36px)); max-height:calc(100% - 200px); overflow:auto; z-index:6; padding:16px 18px; margin:0;
   background:rgba(18,21,33,.94); backdrop-filter:blur(14px); border:1px solid var(--line2); border-radius:16px; box-shadow:var(--shadow); user-select:text; animation:pop .14s ease-out; }
 @keyframes pop { from { opacity:0; transform:translateY(6px) scale(.98); } to { opacity:1; transform:none; } }
-#dict ul { padding-left:18px; margin:8px 0; } #dict li { margin:3px 0; } #dict strong { font-size:22px; }
+#dict ul { padding-left:18px; margin:8px 0; } #dict li { margin:3px 0; }
 #dict .x { position:absolute; top:8px; right:8px; padding:2px 8px; background:transparent; border:0; color:var(--dim); font-size:16px; }
 body > #dict { position:fixed; right:20px; bottom:20px; max-width:380px; z-index:30; }
 
@@ -144,3 +145,33 @@ body > #dict { position:fixed; right:20px; bottom:20px; max-width:380px; z-index
 body:not(:has(.theatre)) #subs { position:static; transform:none; width:auto; min-height:84px; padding:10px; background:#05070b; border-radius:var(--r); pointer-events:auto; }
 body:not(:has(.theatre)) #subs .jp { background:none; font-size:28px; }
 body:not(:has(.theatre)) #dict { position:fixed; right:20px; bottom:20px; top:auto; width:min(400px,calc(100% - 40px)); z-index:30; padding:16px 18px; background:rgba(18,21,33,.96); border:1px solid var(--line2); border-radius:16px; box-shadow:var(--shadow); }
+
+/* dictionary card: headword, pitch curve, senses grouped by part of speech (Jitendex-style) */
+.dentry { padding:12px 0 10px; border-top:1px solid var(--line); } .dentry:first-of-type { border-top:0; padding-top:4px; }
+.dhead { display:flex; align-items:flex-start; gap:10px; flex-wrap:wrap; padding-right:26px; }
+.dword { font-size:30px; line-height:1.55; font-weight:600; letter-spacing:.02em; } .dword.kana { font-size:26px; }
+.dword ruby rt { font-size:.42em; color:var(--dim); font-weight:500; }
+.dchips { display:flex; gap:5px; flex-wrap:wrap; margin-top:10px; flex:1; }
+.dsave { margin-left:auto; margin-top:8px; padding:2px 10px; font-size:16px; border-radius:999px; }
+.chip { display:inline-block; font-size:11.5px; line-height:1; padding:4px 8px; border-radius:6px; margin:0 5px 4px 0; background:rgba(255,255,255,.07); color:#cfd5ea; }
+.chip.pos { background:rgba(139,108,255,.20); color:#d9ccff; } .chip.common { background:rgba(80,200,140,.20); color:#9be8c0; }
+.chip.misc, .chip.tag { background:rgba(255,160,60,.16); color:#ffd2a1; } .chip.field { background:rgba(80,160,255,.18); color:#a9d1ff; }
+.chip.infl { background:rgba(255,95,160,.18); color:#ffc0dc; margin:0 0 4px 0; }
+.dinfl { margin:6px 0 2px; font-size:13px; } .dinfl .arrow { margin:0 4px; color:var(--dim); }
+.dpitch { margin:2px 0 6px; display:flex; flex-wrap:wrap; gap:4px 14px; } .pitch { display:flex; flex-wrap:wrap; gap:2px 14px; }
+.pat { display:inline-flex; align-items:center; gap:4px; } .pn { font-size:12px; color:var(--dim); }
+.pitchsvg { overflow:visible; } .pitchsvg .pl { fill:none; stroke:#8b6cff; stroke-width:1.6; } .pitchsvg .pd { fill:#8b6cff; } .pitchsvg .pd.particle { fill:none; stroke:#8b6cff; stroke-width:1.4; }
+.pitchsvg .pk { font-size:12px; fill:#e8ebf7; font-family:inherit; }
+.pitchsvg.heiban .pl, .pitchsvg.heiban .pd { stroke:#4aa8ff; } .pitchsvg.heiban .pd:not(.particle) { fill:#4aa8ff; }
+.pitchsvg.atamadaka .pl { stroke:#ff6d6d; } .pitchsvg.atamadaka .pd:not(.particle) { fill:#ff6d6d; } .pitchsvg.atamadaka .pd.particle { stroke:#ff6d6d; }
+.pitchsvg.nakadaka .pl { stroke:#ffb347; } .pitchsvg.nakadaka .pd:not(.particle) { fill:#ffb347; } .pitchsvg.nakadaka .pd.particle { stroke:#ffb347; }
+.pitchsvg.odaka .pl { stroke:#58d68d; } .pitchsvg.odaka .pd:not(.particle) { fill:#58d68d; } .pitchsvg.odaka .pd.particle { stroke:#58d68d; }
+.pitchsvg.heiban .pd.particle { stroke:#4aa8ff; }
+.dgroup { margin:8px 0 4px; } .dpos { margin-bottom:3px; }
+.dsenses { margin:0; padding-left:22px; } .dsenses li { margin:4px 0; line-height:1.45; } .dsenses li::marker { color:var(--dim); }
+.dinfo { color:var(--dim); font-size:.9em; }
+.dforms, .dreadings { margin-top:8px; font-size:13px; } .form { display:inline-block; margin:0 8px 0 0; padding:1px 6px; border-radius:5px; background:rgba(255,255,255,.06); } .form.common { color:#9be8c0; }
+.dalts { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:0 0 6px; padding-right:26px; font-size:13px; }
+.alt { padding:3px 10px; border-radius:999px; font-size:14px; background:rgba(255,255,255,.07); border:1px solid var(--line); color:var(--fg); }
+.alt.on { background:rgba(139,108,255,.35); border-color:rgba(139,108,255,.7); }
+.dnone { padding:6px 0; } .dfoot { margin-top:8px; font-size:12px; } .dlangrow { margin:6px 0 0; }
