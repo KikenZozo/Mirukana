@@ -1,4 +1,6 @@
-import { call, mediaSrc, inTauri } from './api.js';
+import { call, mediaSrc, inTauri, listenMpv } from './api.js';
+import { createMpvPlayer, isJapanese } from './mpv.js';
+import { renderSubtitleResults } from './subtitles-online.js';
 import { renderSources } from './sources.js';
 import { dictLanguagePicker, langNote, langName } from './langs.js';
 import { renderOverlay, shouldAutoTranslate, renderTranslationSettings, consentText } from './translation.js';
@@ -26,7 +28,26 @@ document.getElementById('nav').addEventListener('click', (ev) => {
 // A source opened by the desktop application's local engine only exists while it plays: leaving the player (back button,
 // another screen, closing the window) stops it and deletes what it downloaded. Start-up also clears any leftover.
 let streamOpen = false;
+// The native mpv player (desktop, when libmpv is installed) plays in its own window; it is closed with the player view.
+let mpvOpen = false, mpvStatus = null;
+async function mpvReady() {
+  if (!inTauri) return false;
+  mpvStatus ??= await call('mpv_available').catch(() => ({ available: false }));
+  return !!mpvStatus.available;
+}
+function closeMpv() {
+  if (!mpvOpen) return;
+  mpvOpen = false;
+  call('mpv_close').catch(() => {});
+}
+/** Opens `source` (an address or an absolute path) in mpv. Answers whether it worked; the caller falls back to the page's player otherwise. */
+async function openInMpv(source, title) {
+  if (!(await mpvReady())) return null;
+  try { await call('mpv_open', { source, title }); mpvOpen = true; return true; }
+  catch (e) { return String(e); }
+}
 function releaseStream() {
+  closeMpv();
   if (!streamOpen) return;
   streamOpen = false;
   const v = document.getElementById('v');
@@ -154,7 +175,11 @@ async function openSource(s, btn, subs, m, episode) {
     note.remove();
     streamOpen = true;
   }
+  const title = `${m.title_native || m.title_romaji}${episode ? ` — épisode ${episode}` : ''}`;
+  const mpv = await openInMpv(url, title);
+  if (mpv === true) return player(url, subs, m, { episode, mpv: true });
   player(url, subs, m, { episode });
+  if (typeof mpv === 'string') document.getElementById('subs').insertAdjacentHTML('beforebegin', `<p class="dim">Lecteur mpv indisponible (${esc(mpv)}) : lecture avec le lecteur intégré.</p>`);
 }
 
 /** A film has no episode to pick; a series is asked for one episode (the count is AniList's, absent while airing). */
@@ -201,7 +226,11 @@ async function library() {
           ${it.season ? ' S' + it.season : ''}${it.episode ? ' E' + it.episode : ''}
           <div class="dim">${esc(it.path)}</div></div>`).join('')
       : '<div class="empty">Aucun fichier. Choisissez un dossier contenant vos vidéos.</div>';
-    document.querySelectorAll('#items button[data-i]').forEach((b) => b.addEventListener('click', () => player(mediaSrc(items[+b.dataset.i].path), [], null, { title: items[+b.dataset.i].title_guess, episode: items[+b.dataset.i].episode })));
+    document.querySelectorAll('#items button[data-i]').forEach((b) => b.addEventListener('click', async () => {
+      const it = items[+b.dataset.i], local = { title: it.title_guess, episode: it.episode };
+      if ((await openInMpv(it.path, it.title_guess)) === true) return player(it.path, [], null, { ...local, mpv: true });
+      player(mediaSrc(it.path), [], null, local);
+    }));
   };
   document.getElementById('pick').onclick = async () => {
     try {
@@ -271,18 +300,27 @@ function player(src, subs, meta, local = {}) {
   localTitle = local.title ?? null; localEpisode = local.episode ?? null;
   const jp = subs.filter((s) => ['ja', 'jpn'].includes(s.lang));
   const other = subs.filter((s) => !['ja', 'jpn'].includes(s.lang));
+  const mpvMode = !!local.mpv;
+  const stage = mpvMode
+    ? `<div class="stage mpvstage"><div class="panel" id="mpvinfo"><strong>Lecture dans la fenêtre mpv</strong> — tous les codecs, ASS complet, toutes les pistes.
+        <span class="dim">Cette page garde les sous-titres cliquables, le dictionnaire, la traduction et la boucle A-B.</span>
+        <div class="row" style="margin:8px 0 0"><button id="mpvpp" title="Lecture / pause">⏯</button><button id="mpvm10">−10 s</button><button id="mpvp10">+10 s</button><span id="mpvtime" class="dim"></span><span id="mpverr" class="err"></span></div></div>
+        <div id="tr" class="tr" aria-live="polite"></div></div>`
+    : `<div class="stage"><video id="v" src="${esc(src)}" controls preload="metadata"></video><div id="tr" class="tr" aria-live="polite"></div></div>`;
   $view.innerHTML = `<button id="back">← Retour</button>
-    <div class="stage"><video id="v" src="${esc(src)}" controls preload="metadata"></video><div id="tr" class="tr" aria-live="polite"></div></div><div id="subs"></div>
+    ${stage}<div id="subs"></div>
     <div class="row" style="margin-top:10px">
       <label>Vitesse <select id="rate">${[0.5,0.75,0.9,1,1.25].map((r) => `<option ${r === 1 ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
       <button id="a">A</button><button id="b">B</button><button id="ab">Boucle A-B : off</button>
       <select id="js"><option value="">Sous-titres JP</option>${jp.map((s, i) => `<option value="${i}">${esc(s.addon_id)} #${i + 1}</option>`).join('')}</select>
       <select id="os"><option value="">2ᵉ langue</option>${other.map((s, i) => `<option value="${i}">${esc(s.lang)} (${esc(s.addon_id)})</option>`).join('')}</select>
       <button id="file">Sous-titres locaux…</button><input id="localsub" type="file" accept=".srt,.vtt,.ass" hidden>
+      ${meta?.id ? '<button id="subonline">Sous-titres en ligne…</button>' : ''}
       <button id="trt" aria-pressed="false">Traduction : off</button><button id="trs" title="Réglages de la traduction">⚙</button>
-    </div><div id="trset" class="panel" hidden></div><div id="trconsent" class="panel" hidden></div><div id="dict" class="panel" hidden></div>`;
-  const v = document.getElementById('v'), box = document.getElementById('subs'), dict = document.getElementById('dict');
-  document.getElementById('back').onclick = () => { v.pause(); flush(true); releaseStream(); (meta ? discover : library)(); };
+    </div><div id="subpanel" class="panel" hidden></div><div id="trset" class="panel" hidden></div><div id="trconsent" class="panel" hidden></div><div id="dict" class="panel" hidden></div>`;
+  const v = mpvMode ? createMpvPlayer({ listen: listenMpv, call: (action, args) => (action === 'close' ? call('mpv_close') : call('mpv_control', { action, args })) }) : document.getElementById('v');
+  const box = document.getElementById('subs'), dict = document.getElementById('dict');
+  document.getElementById('back').onclick = () => { v.pause(); flush(true); if (mpvMode) v.close(); mpvOpen = false; releaseStream(); (meta ? discover : library)(); };
   let cues = [], A = null, B = null, loop = false;
   v.preservesPitch = true; v.webkitPreservesPitch = true;     // slowdown keeps the pitch
   call('flags_list').then((fl) => { if (fl.find((f) => f.flag_name === 'experimental_compact_player' && f.enabled)) document.body.classList.add('compact'); else document.body.classList.remove('compact'); }).catch(() => {});
@@ -302,12 +340,15 @@ function player(src, subs, meta, local = {}) {
   document.getElementById('rate').onchange = (e) => { v.playbackRate = +e.target.value; };
   document.getElementById('a').onclick = () => { A = v.currentTime; refreshLoop(); };
   document.getElementById('b').onclick = () => { B = v.currentTime; refreshLoop(); };
-  const refreshLoop = () => { loop = A != null && B != null && B > A; document.getElementById('ab').textContent = loop ? `Boucle A-B : ${A.toFixed(1)}–${B.toFixed(1)}s` : 'Boucle A-B : off'; };
+  const refreshLoop = () => { loop = A != null && B != null && B > A; if (mpvMode) v.abLoop(loop ? A : null, loop ? B : null); document.getElementById('ab').textContent = loop ? `Boucle A-B : ${A.toFixed(1)}–${B.toFixed(1)}s` : 'Boucle A-B : off'; };
   document.getElementById('ab').onclick = () => { A = B = null; refreshLoop(); };
   v.addEventListener('timeupdate', () => {
     flush(false);
-    if (loop && v.currentTime >= B) v.currentTime = A;
-    const c = cues.find((x) => v.currentTime >= x.start && v.currentTime <= x.end);
+    if (loop && !mpvMode && v.currentTime >= B) v.currentTime = A;   // mpv loops by itself, to the frame
+    const c = mpvMode ? v.line() : cues.find((x) => v.currentTime >= x.start && v.currentTime <= x.end);
+    const key = `${c?.primary}|${c?.secondary}|${tr.enabled}`;
+    if (key === box._key) { tr.line = c || null; return tr.draw(); }   // same line: do not rebuild what the user may be clicking
+    box._key = key;
     box.innerHTML = c ? `<div class="jp">${[...c.primary].map((ch, i) => `<span data-i="${i}">${esc(ch)}</span>`).join('')}</div>${c.secondary && !tr.enabled ? `<div class="sec">${esc(c.secondary)}</div>` : ''}` : '';
     box._text = c?.primary ?? '';
     tr.line = c || null; tr.draw();
@@ -324,6 +365,10 @@ function player(src, subs, meta, local = {}) {
       if (shouldAutoTranslate(st) && !this.quotaStop) this.ask();
       const html = renderOverlay(this.state());
       if (html !== this.shown) { trBox.innerHTML = html; this.shown = html; }
+      if (mpvMode) {   // the translation also goes over the video, in mpv's window
+        const st2 = this.state(), t = st2.enabled && st2.line && !st2.line.secondary && st2.result?.text ? st2.result.text : '';
+        if (t !== this.mpvText) { this.mpvText = t; call('mpv_control', { action: 'overlay', args: { text: t || null } }).catch(() => {}); }
+      }
     },
     async ask() {
       const sentence = this.line?.primary; if (!sentence) return;
@@ -408,9 +453,81 @@ function player(src, subs, meta, local = {}) {
     const f = e.target.files[0]; if (!f) return;
     cues = await call('subtitles_parse', { text: await f.text() }).catch(() => []);
   };
+  // a file added from an address or from disk becomes a track of the player, then the selected one
+  const mpvAddExternal = async (it, role) => {
+    const before = new Set(v.state.tracks.sub.map((t) => t.id)), prev = v.state.sid;
+    await (it.text != null ? call('mpv_control', { action: 'subtitle_add', args: { text: it.text, format: it.format, title: it.name } }) : v.addSubtitle(it.url, it.format || 'srt', it.addon_id || 'sous-titres'));
+    const t = await waitFor(() => v.state.tracks.sub.find((x) => !before.has(x.id)), 4000);
+    if (role === 'secondary' && t) { await v.setTrack('secondary-sid', t.id); if (prev != null) await v.setTrack('sid', prev); }
+  };
+  // ---- online subtitle providers: searched only when the button is pressed
+  const subBtn = document.getElementById('subonline');
+  const addOnline = async (it, role) => {
+    if (mpvMode) return mpvAddExternal(it, role);
+    // page player: the file joins the Japanese list and is loaded like any other
+    jp.push(it);
+    const js = document.getElementById('js');
+    js.insertAdjacentHTML('beforeend', `<option value="${jp.length - 1}">${esc(it.addon_id)} — ${esc(it.name)}</option>`);
+    js.value = String(jp.length - 1); load();
+  };
+  if (subBtn) subBtn.onclick = async () => {
+    const panel = document.getElementById('subpanel');
+    panel.hidden = false; panel.innerHTML = '<span class="dim">Recherche sur jimaku.cc et subtitles.ajatt.top…</span>';
+    try {
+      const r = await call('subtitle_sources_search', { anilistId: meta.id, episode: localEpisode, titles: { romaji: meta.title_romaji, english: meta.title_english || null, native: meta.title_native || null } });
+      panel.innerHTML = renderSubtitleResults(r);
+      panel.querySelectorAll('[data-use]').forEach((b) => (b.onclick = async () => { b.disabled = true; b.textContent = '…'; try { await addOnline(r.items[+b.dataset.use], 'primary'); b.textContent = 'Ajouté ✓'; } catch (e) { b.disabled = false; b.textContent = 'Utiliser'; panel.insertAdjacentHTML('beforeend', `<p class="err">${esc(e)}</p>`); } }));
+    } catch (e) { panel.innerHTML = `<span class="err">${esc(e)}</span>`; }
+  };
+
+  if (mpvMode) {
+    // The tracks (embedded and external) are mpv's; the selectors reflect them and send choices back.
+    const js = document.getElementById('js'), os = document.getElementById('os');
+    const urlJp = jp, urlOther = other;
+    const fill = () => {
+      const t = v.state.tracks.sub;
+      const mine = t.filter((x) => isJapanese(x.lang)), rest = t.filter((x) => !isJapanese(x.lang));
+      const opt = (val, label, sel) => `<option value="${val}"${sel ? ' selected' : ''}>${esc(label)}</option>`;
+      js.innerHTML = '<option value="">Sous-titres JP</option>' + mine.map((x) => opt(`t:${x.id}`, x.label, x.id === v.state.sid)).join('') +
+        // a Japanese track the page may add, when the file has none of its own
+        urlJp.map((x, i) => opt(`u:${i}`, `⬇ ${x.addon_id}${x.name ? ' — ' + x.name : ' #' + (i + 1)}`, false)).join('');
+      // the current track is Japanese or not: the right selector shows it
+      os.innerHTML = '<option value="">2ᵉ langue</option>' + rest.map((x) => opt(`t:${x.id}`, x.label, x.id === v.state.sid2)).join('') +
+        urlOther.map((x, i) => opt(`u:${i}`, `⬇ ${x.lang} (${x.addon_id})`, false)).join('');
+      if (v.state.sid != null && !mine.some((x) => x.id === v.state.sid) && rest.some((x) => x.id === v.state.sid)) js.insertAdjacentHTML('beforeend', opt(`t:${v.state.sid}`, rest.find((x) => x.id === v.state.sid).label, true));
+    };
+    v.addEventListener('tracks', fill); fill();
+    const choose = (kind, list) => async (ev) => {
+      const val = ev.target.value;
+      try {
+        if (val === '') await v.setTrack(kind, null);
+        else if (val.startsWith('t:')) await v.setTrack(kind, +val.slice(2));
+        else await mpvAddExternal(list[+val.slice(2)], kind === 'sid' ? 'primary' : 'secondary');
+      } catch (e) { document.getElementById('mpverr').textContent = String(e); }
+    };
+    js.onchange = choose('sid', urlJp); os.onchange = choose('secondary-sid', urlOther);
+    document.getElementById('localsub').onchange = async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const ext = (f.name.split('.').pop() || 'srt').toLowerCase();
+      try { await mpvAddExternal({ text: await f.text(), format: ['srt', 'ass', 'ssa', 'vtt'].includes(ext) ? ext : 'srt', name: f.name }, 'primary'); } catch (er) { document.getElementById('mpverr').textContent = String(er); }
+    };
+    // small remote: the mpv window has its own controls, these are for the keyboard-less moment
+    const pp = document.getElementById('mpvpp'); pp.onclick = () => (v.paused ? v.play() : v.pause());
+    document.getElementById('mpvm10').onclick = () => call('mpv_control', { action: 'seek', args: { seconds: -10, absolute: false } });
+    document.getElementById('mpvp10').onclick = () => call('mpv_control', { action: 'seek', args: { seconds: 10, absolute: false } });
+    const clock = document.getElementById('mpvtime');
+    const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+    v.addEventListener('timeupdate', () => { clock.textContent = `${fmt(v.currentTime)} / ${fmt(v.duration || 0)}`; });
+    v.addEventListener('error', (m) => { document.getElementById('mpverr').textContent = String(m); });
+    v.addEventListener('closed', () => { mpvOpen = false; document.getElementById('mpverr').textContent = 'Fenêtre mpv fermée.'; });
+    return;
+  }
   if (jp.length) { document.getElementById('js').value = '0'; load(); }   // Japanese subtitles on from the start
   v.play().catch(() => {});
 }
+
+const waitFor = async (f, ms) => { const end = Date.now() + ms; for (;;) { const r = f(); if (r || Date.now() > end) return r; await new Promise((ok) => setTimeout(ok, 100)); } };
+
 
 // ---------- Flashcards : sauvegarde gratuite + Anki (Supporter) ----------
 const download = (name, text, type) => {
@@ -536,6 +653,25 @@ async function dictionaryPanel(target) {
   };
 }
 
+// ---------- Sous-titres en ligne (action explicite uniquement) ----------
+async function subtitleSourcesPanel(box) {
+  const st = await call('jimaku_key_status').catch(() => ({ has_key: false }));
+  box.innerHTML = `<h2>Sous-titres en ligne</h2><div class="panel">
+    Dans le lecteur, « Sous-titres en ligne… » cherche les sous-titres japonais de l’épisode sur <strong>jimaku.cc</strong> et sur le miroir
+    <strong>subtitles.ajatt.top</strong>. Rien n’est envoyé avant que vous appuyiez sur ce bouton ; seuls le titre de l’animé et le numéro d’épisode sont transmis.
+    <p class="dim">jimaku.cc demande une clé d’API personnelle (compte gratuit, page « Compte » du site). Elle reste sur cet appareil et n’est envoyée qu’à jimaku.cc.
+    Sans clé, seul le miroir ajatt est interrogé.</p>
+    <div class="row"><input id="jkey" type="password" autocomplete="off" placeholder="${st.has_key ? '•••••••• (clé enregistrée)' : 'Clé API Jimaku'}" size="40">
+    <button id="jsave">Enregistrer</button>${st.has_key ? '<button id="jdel">Retirer la clé</button>' : ''}<span id="jmsg" class="dim"></span></div></div>`;
+  const msg = (t, c = 'dim') => { const m = document.getElementById('jmsg'); m.className = c; m.textContent = t; };
+  document.getElementById('jsave').onclick = async () => {
+    const key = document.getElementById('jkey').value.trim();
+    if (!key) return msg('Saisissez une clé.', 'err');
+    try { await call('jimaku_key_set', { key }); subtitleSourcesPanel(box); } catch (e) { msg(String(e), 'err'); }
+  };
+  const d = document.getElementById('jdel'); if (d) d.onclick = async () => { await call('jimaku_key_set', { key: '' }); subtitleSourcesPanel(box); };
+}
+
 // ---------- Mises à jour (action explicite uniquement) ----------
 function updatePanel(box) {
   box.innerHTML = `<h2>Mises à jour</h2><div class="panel">Aucune vérification n’est faite automatiquement.
@@ -580,6 +716,7 @@ async function settings() {
       <td>${x.jlpt_level ? 'N' + x.jlpt_level : ''}</td><td>${x.is_default ? '' : `<button data-del="${x.id}">Supprimer</button>`}</td></tr>`).join('')}</table>
     ${p.locked ? '' : `<div class="row" style="margin-top:10px"><input id="pn" placeholder="Nom du profil"><select id="pj"><option value="">JLPT</option>${[5, 4, 3, 2, 1].map((n) => `<option value="${n}">N${n}</option>`).join('')}</select><button id="pa">Ajouter</button></div><p id="pmsg" class="err"></p>`}
     <div id="dictbox"></div>
+    <div id="subsbox"></div>
     <div id="updbox"></div>
     <h2>Analyse grammaticale <span class="badge">Bêta</span></h2>
     <p class="dim">Analyse la phrase entière au clic (segmentation, furigana, structures). Approximative : elle utilise le dictionnaire et des règles, pas un analyseur morphologique complet. Fonction Supporter.</p>
@@ -589,6 +726,7 @@ async function settings() {
     ${flags.some((f) => f.experimental && !f.enabled) ? '<p class="dim">Les fonctions expérimentales « Supporter » sont réservées aux supporters (accès anticipé).</p>' : ''}`;
   wireLocked();
   dictionaryPanel(document.getElementById('dictbox'));
+  subtitleSourcesPanel(document.getElementById('subsbox'));
   updatePanel(document.getElementById('updbox'));
   document.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => { await call('profile_delete', { id: +b.dataset.del }); profileBar(); settings(); }));
   const pa = document.getElementById('pa');

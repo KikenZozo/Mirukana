@@ -26,6 +26,9 @@ const mock = {
   dict_status: () => ({ installed: null, attribution: 'Données issues de JMdict, © Electronic Dictionary Research and Development Group, licence CC BY-SA 4.0.', manifest_url: '' }),
   dict_langs_get: () => ({ selected: ['eng'], available: ['eng'], max: 5 }),
   translate_prefs_get: () => ({ overlay: false, target: 'fr', machine: false, auto: false, provider: 'MyMemory', max_bytes: 500 }),
+  mpv_available: () => ({ available: false, reason: 'aperçu' }),
+  jimaku_key_status: () => ({ has_key: false }),
+  subtitle_sources_search: () => ({ items: [], notes: [] }),
   goals_progress: () => ({ locked: true, goals: [] }),
   flags_list: () => [{ flag_name: 'experimental_compact_player', description: 'Lecteur compact', enabled: false, experimental: true }],
   anime_streams: () => ({ queried: 1, failures: [], partial: false, outcome: {
@@ -38,7 +41,7 @@ const mock = {
 
 // Commands that need a native dialog / file system stay separate Tauri commands; every other command goes through the
 // single `invoke(command, json)` of the command layer (`immersion-commands`), which the web build exposes too.
-const NATIVE_ONLY = new Set(['library_choose_folder', 'dictionary_import', 'update_check', 'update_install', 'play_torrent', 'stop_torrent']);
+const NATIVE_ONLY = new Set(['library_choose_folder', 'dictionary_import', 'update_check', 'update_install', 'play_torrent', 'stop_torrent', 'mpv_available', 'mpv_open', 'mpv_control', 'mpv_close']);
 
 export async function call(cmd, args = {}) {
   if (globalThis.immersionInvoke && !NATIVE_ONLY.has(cmd)) return JSON.parse(await globalThis.immersionInvoke(cmd, JSON.stringify(args))); // web (WASM)
@@ -48,4 +51,12 @@ export async function call(cmd, args = {}) {
   }
   if (mock[cmd]) return mock[cmd](args);
   throw 'Non disponible hors de l’application (mode aperçu).';
+}
+
+/** Subscribes to the events the shell forwards from the native mpv player. Returns the function that unsubscribes. */
+export function listenMpv(cb) {
+  if (!tauri?.event) return () => {};
+  let off = null, cancelled = false;
+  tauri.event.listen('mpv', (e) => cb(e.payload)).then((u) => { if (cancelled) u(); else off = u; });
+  return () => { cancelled = true; if (off) off(); };
 }

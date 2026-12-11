@@ -24,10 +24,21 @@ async fn app_with_id_map(endpoint: &str) -> (immersion_native::AppState, tempfil
 const NO_TRANSLATE: &str = "http://127.0.0.1:1";
 
 async fn app_with(id_map: &str, translate: &str) -> (immersion_native::AppState, tempfile::TempDir) {
+    app_configured(|c| {
+        c.id_map_endpoint = id_map.to_string();
+        c.translate_endpoint = translate.to_string();
+    })
+    .await
+}
+
+async fn app_configured(f: impl FnOnce(&mut immersion_commands::Config)) -> (immersion_native::AppState, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let mut config = immersion_commands::Config::new(kp().public_bytes(), "test-install".into());
-    config.id_map_endpoint = id_map.to_string();
-    config.translate_endpoint = translate.to_string();
+    config.id_map_endpoint = NO_ID_MAP.to_string();
+    config.translate_endpoint = NO_TRANSLATE.to_string();
+    config.jimaku_endpoint = "http://127.0.0.1:1".to_string();
+    config.ajatt_endpoint = "http://127.0.0.1:1".to_string();
+    f(&mut config);
     let state = immersion_native::boot_with(
         dir.path(),
         config,
@@ -372,4 +383,122 @@ async fn live_translation_service_answers_in_the_shape_we_parse() {
         Ok(t) => assert!(!t["text"].as_str().unwrap().is_empty() && t["text"].as_str().unwrap().to_lowercase().contains("cat"), "{t}"),
         Err(e) => assert!(e.contains("quota"), "an error other than the quota: {e}"),
     }
+}
+
+// ---------- online subtitle providers (Jimaku, ajatt mirror) ----------
+
+const AJATT_INDEX: &str = r##"<table><tbody>
+  <tr data-entry-type="anime_tv"><td class="entry_number">1</td><td class="entry_name"><a href="anime_tv/hori.html">Hori-san to Miyamura-kun</a></td><td class="entry_type">Anime TV</td><td class="english_name">None</td><td class="japanese_name">堀さんと宮村くん</td></tr>
+  <tr data-entry-type="anime_tv"><td class="entry_number">2</td><td class="entry_name"><a href="anime_tv/other.html">Another Show</a></td><td class="entry_type">Anime TV</td><td class="english_name">None</td><td class="japanese_name">別の番組</td></tr>
+</tbody></table>"##;
+
+fn ajatt_page(base: &str) -> String {
+    let row = |n: &str| format!(r#"<tr data-timestamp="1" data-file-size="2000"><td class="entry_name"><input type="checkbox" class="file-checkbox" data-download-url="{base}/raw/{n}" data-filename="{n}"></td></tr>"#);
+    format!("<table>{}{}{}{}</table>", row("Hori - E05.ja.srt"), row("Hori - E06 [G].ja.srt"), row("Hori - E06 [G].ja.ass"), row("Hori - E06.zip"))
+}
+
+async fn ajatt_server() -> wiremock::MockServer {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/index.html")).respond_with(ResponseTemplate::new(200).set_body_string(AJATT_INDEX)).mount(&server).await;
+    Mock::given(method("GET")).and(path("/anime_tv/hori.html")).respond_with(ResponseTemplate::new(200).set_body_string(ajatt_page(&server.uri()))).mount(&server).await;
+    server
+}
+
+async fn jimaku_server(key: &str) -> wiremock::MockServer {
+    use wiremock::matchers::{header, method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/api/entries/search")).and(query_param("anilist_id", "7")).and(header("Authorization", key))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{ "id": 42, "name": "Hori-san to Miyamura-kun", "japanese_name": "堀さんと宮村くん", "flags": {}, "last_modified": "2026-01-01T00:00:00Z" }])))
+        .mount(&server).await;
+    Mock::given(method("GET")).and(path("/api/entries/42/files")).and(query_param("episode", "6")).and(header("Authorization", key))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "url": format!("{}/entry/42/download/E06.ja.srt", server.uri()), "name": "E06.ja.srt", "size": 3000, "last_modified": "2026-01-01T00:00:00Z" },
+            { "url": "https://evil.example/E06.srt", "name": "E06.srt", "size": 1, "last_modified": "2026-01-01T00:00:00Z" },
+            { "url": format!("{}/entry/42/download/all.zip", server.uri()), "name": "all.zip", "size": 9, "last_modified": "2026-01-01T00:00:00Z" }])))
+        .mount(&server).await;
+    // what the real service answers (seen live) to a request without the right key
+    Mock::given(method("GET")).respond_with(ResponseTemplate::new(401).set_body_json(json!({ "error": "unauthorized", "code": 7 }))).with_priority(10).mount(&server).await;
+    server
+}
+
+#[tokio::test]
+async fn subtitles_are_searched_in_both_providers_for_the_chosen_episode() {
+    let (jimaku, ajatt) = (jimaku_server("secret-key").await, ajatt_server().await);
+    let (app, _d) = app_configured(|c| {
+        c.jimaku_endpoint = jimaku.uri();
+        c.ajatt_endpoint = ajatt.uri();
+    })
+    .await;
+    let q = json!({ "anilistId": 7, "episode": 6, "titles": { "romaji": "Hori-san to Miyamura-kun", "english": null, "native": "堀さんと宮村くん" } });
+
+    // no key yet: ajatt answers alone and Jimaku says why it did not
+    let r = call(&app, "subtitle_sources_search", q.clone()).await.unwrap();
+    assert_eq!(jimaku.received_requests().await.unwrap().len(), 0, "no key, no request to Jimaku");
+    let status: Vec<(String, String)> = r["notes"].as_array().unwrap().iter().map(|n| (n["provider"].as_str().unwrap().into(), n["status"].as_str().unwrap().into())).collect();
+    assert_eq!(status, vec![("jimaku".to_string(), "needs_key".to_string()), ("ajatt".to_string(), "ok".to_string())]);
+    let names: Vec<&str> = r["items"].as_array().unwrap().iter().map(|i| i["name"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["Hori - E06 [G].ja.srt", "Hori - E06 [G].ja.ass"], "episode 6 only, subtitle formats only (no E05, no zip)");
+    assert!(r["items"][0]["entry"] == "Hori-san to Miyamura-kun" && r["items"][0]["lang"] == "ja" && r["items"][0]["addon_id"] == "ajatt");
+
+    // the key is stored, never returned, and unlocks Jimaku
+    assert_eq!(call(&app, "jimaku_key_status", json!({})).await.unwrap()["has_key"], false);
+    assert!(call(&app, "jimaku_key_set", json!({ "key": "has space" })).await.is_err());
+    let set = call(&app, "jimaku_key_set", json!({ "key": "  secret-key " })).await.unwrap();
+    assert_eq!(set, json!({ "has_key": true }));
+    assert!(!call(&app, "jimaku_key_status", json!({})).await.unwrap().to_string().contains("secret-key"));
+    let r = call(&app, "subtitle_sources_search", q.clone()).await.unwrap();
+    let items = r["items"].as_array().unwrap();
+    let j: Vec<&str> = items.iter().filter(|i| i["addon_id"] == "jimaku").map(|i| i["name"].as_str().unwrap()).collect();
+    assert_eq!(j, vec!["E06.ja.srt"], "a download link on another host and an archive are dropped");
+    assert_eq!(items.len(), 3);
+    // the index of the mirror is kept: a second search does not fetch it again
+    let index_hits = ajatt.received_requests().await.unwrap().iter().filter(|q| q.url.path() == "/index.html").count();
+    assert_eq!(index_hits, 1);
+
+    // a wrong key is reported as such, and ajatt still answers
+    call(&app, "jimaku_key_set", json!({ "key": "wrong" })).await.unwrap();
+    let r = call(&app, "subtitle_sources_search", q).await.unwrap();
+    assert_eq!(r["notes"][0]["status"], "bad_key");
+    assert_eq!(r["items"].as_array().unwrap().len(), 2);
+    // removing the key
+    assert_eq!(call(&app, "jimaku_key_set", json!({ "key": "" })).await.unwrap()["has_key"], false);
+}
+
+#[tokio::test]
+async fn a_provider_being_down_is_a_note_not_a_failure() {
+    let (app, _d) = app_configured(|_| {}).await;
+    call(&app, "jimaku_key_set", json!({ "key": "k" })).await.unwrap();
+    let r = call(&app, "subtitle_sources_search", json!({ "anilistId": 7, "episode": 1, "titles": { "romaji": "X" } })).await.unwrap();
+    assert_eq!(r["items"], json!([]));
+    assert!(r["notes"].as_array().unwrap().iter().all(|n| n["status"] == "error"));
+    assert!(call(&app, "subtitle_sources_search", json!({ "anilistId": -1, "titles": {} })).await.is_err());
+}
+
+/// Against the real services (needs the network; Jimaku is skipped without a key):
+/// `cargo test -p immersion-native --test commands -- --ignored live_subtitle`.
+#[tokio::test]
+#[ignore = "calls the real subtitle services"]
+async fn live_subtitle_providers_answer_in_the_shape_we_parse() {
+    let (app, _d) = app_configured(|c| {
+        c.jimaku_endpoint = immersion_core::subsources::JIMAKU_ENDPOINT.into();
+        c.ajatt_endpoint = immersion_core::subsources::AJATT_ENDPOINT.into();
+    })
+    .await;
+    if let Ok(k) = std::env::var("JIMAKU_API_KEY") {
+        call(&app, "jimaku_key_set", json!({ "key": k })).await.unwrap();
+    }
+    // Hori-san to Miyamura-kun: present in the mirror (checked on the live catalogue)
+    let r = call(&app, "subtitle_sources_search", json!({ "anilistId": 126129, "episode": 3, "titles": { "romaji": "Hori-san to Miyamura-kun", "native": "堀さんと宮村くん" } })).await.unwrap();
+    println!("LIVE: {}", serde_json::to_string_pretty(&r).unwrap());
+    let ajatt = r["notes"].as_array().unwrap().iter().find(|n| n["provider"] == "ajatt").unwrap();
+    assert_eq!(ajatt["status"], "ok", "{ajatt}");
+    let files: Vec<&Value> = r["items"].as_array().unwrap().iter().filter(|i| i["addon_id"] == "ajatt").collect();
+    assert!(!files.is_empty() && files.iter().all(|f| f["episode"] == 3 && f["url"].as_str().unwrap().starts_with("https://raw.githubusercontent.com/")), "{files:?}");
+    // and the file really downloads and parses
+    let url = files[0]["url"].as_str().unwrap();
+    let cues = call(&app, "subtitles_load", json!({ "url": url })).await.unwrap();
+    assert!(cues.as_array().unwrap().len() > 50, "a real episode has many lines");
 }

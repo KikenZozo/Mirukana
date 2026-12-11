@@ -137,3 +137,244 @@ pub async fn stop_torrent(s: State<'_, Shared>) -> Res {
     }
     Ok("true".into())
 }
+
+// ---------------------------------------------------------------------------------------------------- libmpv player
+//
+// mpv plays in its own native window (any container and codec, ASS rendered by libass, every audio and subtitle track). The
+// interface keeps the study tools: it receives the playback state and the text of the current subtitle line through the Tauri
+// event `mpv`, and drives the player through `mpv_control`. libmpv is loaded at run time: without it, `mpv_available` says so and
+// the interface uses the webview's own player.
+
+use immersion_mpv::{Event as MpvEvent, Mpv, Options as MpvOptions};
+
+/// `{ "available": bool, "reason": string|null }`.
+#[tauri::command]
+pub async fn mpv_available() -> Res {
+    Ok(match Mpv::available() {
+        Ok(()) => json!({ "available": true, "reason": null }),
+        Err(x) => json!({ "available": false, "reason": x.to_string() }),
+    }
+    .to_string())
+}
+
+/// What mpv is allowed to open: a file that exists on this machine, or an http(s) address (an addon's direct URL, or the local
+/// stream of a source). Everything else (`file:`, `edl:`, `ytdl:`, `lavf:`, devices…) is refused: the string comes from the page.
+fn playable_source(source: &str) -> Result<String, String> {
+    let p = std::path::Path::new(source);
+    if p.is_absolute() {
+        return if p.is_file() { Ok(source.to_string()) } else { Err("Ce fichier est introuvable.".into()) };
+    }
+    match url::Url::parse(source) {
+        Ok(u) if matches!(u.scheme(), "http" | "https") && u.host_str().is_some() => Ok(u.to_string()),
+        _ => Err("Adresse de lecture non prise en charge.".into()),
+    }
+}
+
+/// `value` of a time-pos event only when it moved enough to matter (mpv reports every frame; the page needs ~4 per second).
+struct TimeThrottle(std::sync::Mutex<f64>);
+impl TimeThrottle {
+    fn pass(&self, value: &Option<String>) -> bool {
+        let Some(t) = value.as_deref().and_then(|v| v.parse::<f64>().ok()) else { return true };
+        let mut last = self.0.lock().unwrap();
+        if t < *last || t - *last >= 0.2 {
+            *last = t;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn mpv_payload(ev: MpvEvent) -> Value {
+    match ev {
+        MpvEvent::Property { name, value } => json!({ "event": "property", "name": name, "value": value }),
+        MpvEvent::FileLoaded => json!({ "event": "loaded" }),
+        MpvEvent::EndFile { eof, error } => json!({ "event": "end", "eof": eof, "error": error }),
+        MpvEvent::Shutdown => json!({ "event": "closed" }),
+    }
+}
+
+/// Opens `source` (a file path or an http(s) address) in a new mpv window, closing the previous one.
+#[tauri::command]
+pub async fn mpv_open(app: AppHandle, s: State<'_, Shared>, source: String, title: Option<String>) -> Res {
+    use tauri::Emitter;
+    let source = playable_source(&source)?;
+    let old = s.mpv.lock().unwrap().take();
+    let handle = app.clone();
+    let throttle = std::sync::Arc::new(TimeThrottle(std::sync::Mutex::new(-1.0)));
+    let opts = MpvOptions { headless: false, title: title.map(|t| t.chars().take(200).collect()), extra: vec![] };
+    let mpv = tokio::task::spawn_blocking(move || -> Result<Mpv, String> {
+        if let Some(old) = old {
+            old.close(); // the previous player is gone before the next one opens
+        }
+        let mpv = Mpv::start(&opts, move |ev| {
+            if let MpvEvent::Property { name, value } = &ev {
+                if name == "time-pos" && !throttle.pass(value) {
+                    return;
+                }
+            }
+            let _ = handle.emit("mpv", mpv_payload(ev));
+        })
+        .map_err(|x| {
+            eprintln!("mpv_open: {x}");
+            "Le lecteur mpv n’a pas pu démarrer.".to_string()
+        })?;
+        mpv.command(&["loadfile", &source]).map_err(|x| {
+            eprintln!("mpv_open: {x}");
+            "Cette vidéo n’a pas pu être ouverte.".to_string()
+        })?;
+        Ok(mpv)
+    })
+    .await
+    .map_err(e)??;
+    *s.mpv.lock().unwrap() = Some(std::sync::Arc::new(mpv));
+    Ok(json!({ "ok": true }).to_string())
+}
+
+fn current_mpv(s: &Shared) -> Result<std::sync::Arc<Mpv>, String> {
+    s.mpv.lock().unwrap().clone().ok_or_else(|| "Aucune lecture en cours.".to_string())
+}
+
+fn number(args: &Value, key: &str) -> Result<f64, String> {
+    args[key].as_f64().filter(|n| n.is_finite()).ok_or_else(|| format!("argument `{key}` manquant"))
+}
+
+/// Drives the open player. Every action is explicit and its arguments are checked here: the page never sends mpv a free-form command.
+///
+/// `pause {value}`, `seek {seconds, absolute}`, `speed {value}` (0.25–4), `ab_loop {a, b}` (seconds, null to clear),
+/// `track {kind: "sid"|"secondary-sid"|"aid", id}` (null = none), `subtitle_add {url, format, title}`, `subtitle_visible {value}`.
+#[tauri::command]
+pub async fn mpv_control(app: AppHandle, s: State<'_, Shared>, action: String, args: Option<Value>) -> Res {
+    let args = args.unwrap_or(Value::Null);
+    let mpv = current_mpv(&s)?;
+    let bad = |x: immersion_mpv::MpvError| {
+        eprintln!("mpv_control {action}: {x}");
+        "Le lecteur n’a pas accepté cette commande.".to_string()
+    };
+    let set = |name: &str, v: &str| mpv.set(name, v).map_err(bad);
+    match action.as_str() {
+        "pause" => set("pause", if args["value"].as_bool().ok_or("argument `value` manquant")? { "yes" } else { "no" })?,
+        "seek" => {
+            let secs = number(&args, "seconds")?;
+            let mode = if args["absolute"].as_bool().unwrap_or(false) { "absolute+exact" } else { "relative+exact" };
+            mpv.command(&["seek", &secs.to_string(), mode]).map_err(bad)?;
+        }
+        "speed" => {
+            let v = number(&args, "value")?;
+            if !(0.25..=4.0).contains(&v) {
+                return Err("Vitesse hors limites (0,25 à 4).".into());
+            }
+            set("speed", &v.to_string())?;
+        }
+        "ab_loop" => {
+            for (key, prop) in [("a", "ab-loop-a"), ("b", "ab-loop-b")] {
+                match args[key].as_f64() {
+                    Some(t) if t.is_finite() && t >= 0.0 => set(prop, &t.to_string())?,
+                    _ => set(prop, "no")?,
+                }
+            }
+        }
+        "track" => {
+            let prop = match args["kind"].as_str() {
+                Some(k @ ("sid" | "secondary-sid" | "aid")) => k,
+                _ => return Err("Type de piste inconnu.".into()),
+            };
+            match args["id"].as_u64() {
+                Some(id) => set(prop, &id.to_string())?,
+                None => set(prop, "no")?,
+            }
+        }
+        "subtitle_visible" => set("sub-visibility", if args["value"].as_bool().unwrap_or(true) { "yes" } else { "no" })?,
+        "subtitle_add" => {
+            let format = args["format"].as_str().filter(|f| matches!(*f, "srt" | "ass" | "ssa" | "vtt")).ok_or("format de sous-titres non pris en charge")?;
+            let title: String = args["title"].as_str().unwrap_or("sous-titres").chars().filter(|c| !c.is_control()).take(80).collect();
+            // either the text of a file the user picked, or an address fetched through the command layer (same download rules,
+            // the Jimaku key only goes to Jimaku); either way mpv reads a file written in the cache
+            let text = match (args["text"].as_str(), args["url"].as_str()) {
+                (Some(t), _) if t.len() <= 2 * 1024 * 1024 => t.to_string(),
+                (Some(_), _) => return Err("Ce fichier de sous-titres est trop volumineux.".into()),
+                (None, Some(url)) => {
+                    let reply = s.state.invoke("subtitle_text", &json!({ "url": url }).to_string()).await?;
+                    serde_json::from_str::<Value>(&reply).map_err(e)?["text"].as_str().unwrap_or_default().to_string()
+                }
+                (None, None) => return Err("argument `url` ou `text` manquant".into()),
+            };
+            let dir = app.path().app_cache_dir().map_err(e)?.join("subs");
+            std::fs::create_dir_all(&dir).map_err(e)?;
+            let n = std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
+            let file = dir.join(format!("{n:04}.{format}"));
+            std::fs::write(&file, text).map_err(e)?;
+            mpv.command(&["sub-add", &file.to_string_lossy(), "select", &title, "ja"]).map_err(bad)?;
+        }
+        "secondary_visible" => set("secondary-sub-visibility", if args["value"].as_bool().unwrap_or(true) { "yes" } else { "no" })?,
+        // text drawn by mpv over the video (the machine translation of the current line); null removes it
+        "overlay" => {
+            let data = match args["text"].as_str().filter(|t| !t.trim().is_empty()) {
+                Some(t) => ass_overlay(t),
+                None => String::new(),
+            };
+            mpv.command(&["osd-overlay", "1", "ass-events", &data]).map_err(bad)?;
+        }
+        _ => return Err(format!("action inconnue `{action}`")),
+    }
+    Ok("true".into())
+}
+
+/// One ASS event for `osd-overlay`: small, translucent box at the top centre, the text escaped so it can never be read as ASS markup.
+fn ass_overlay(text: &str) -> String {
+    let clean: String = text.chars().filter(|c| !c.is_control() || *c == '\n').take(300).collect();
+    // `\` and the braces are ASS syntax; a line break is `\N`
+    let escaped = clean.replace('\\', "\\\\").replace('{', "\\{").replace('}', "\\}").replace('\n', "\\N");
+    format!("{{\\an8\\fs22\\bord2\\shad0\\1c&HFFFFFF&\\3c&H000000&\\3a&H60&\\alpha&H20&}}{escaped}")
+}
+
+/// Closes the player (and removes the subtitle files written for it). Nothing to do when none is open.
+#[tauri::command]
+pub async fn mpv_close(app: AppHandle, s: State<'_, Shared>) -> Res {
+    let old = s.mpv.lock().unwrap().take();
+    if let Some(old) = old {
+        let _ = tokio::task::spawn_blocking(move || old.close()).await;
+    }
+    if let Ok(dir) = app.path().app_cache_dir() {
+        let _ = std::fs::remove_dir_all(dir.join("subs"));
+    }
+    Ok("true".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mpv_only_opens_files_that_exist_or_http_addresses() {
+        assert!(playable_source("http://127.0.0.1:4000/torrents/ab/stream/1").is_ok());
+        assert!(playable_source("https://cdn.example/a.mkv").is_ok());
+        for bad in ["file:///etc/passwd", "edl://a", "ytdl://x", "lavf://x", "smb://x/y", "relative/path.mkv", "", "http://", "tv://", "/definitely/not/here.mkv"] {
+            assert!(playable_source(bad).is_err(), "{bad}");
+        }
+        let f = std::env::temp_dir().join(format!("mpv-source-{}.mkv", std::process::id()));
+        std::fs::write(&f, b"x").unwrap();
+        assert!(playable_source(f.to_str().unwrap()).is_ok());
+        let _ = std::fs::remove_file(f);
+    }
+
+    #[test]
+    fn overlay_text_can_never_become_ass_markup() {
+        let o = ass_overlay("Il {\\an1\\fs200}a dit\nbonjour \\N");
+        let body = o.split_once('}').unwrap().1;
+        assert!(!body.contains("{\\an1"), "{o}");
+        assert!(body.contains("\\{") && body.contains("\\}") && body.contains("\\N"));
+        assert_eq!(ass_overlay("a\u{7}b").split_once('}').unwrap().1, "ab", "control characters are dropped");
+    }
+
+    #[test]
+    fn mpv_time_updates_are_thinned_but_seeks_pass() {
+        let t = TimeThrottle(std::sync::Mutex::new(-1.0));
+        let v = |x: &str| Some(x.to_string());
+        assert!(t.pass(&v("1.0")));
+        assert!(!t.pass(&v("1.05")) && !t.pass(&v("1.15")));
+        assert!(t.pass(&v("1.25")));
+        assert!(t.pass(&v("0.5")), "a seek backwards always passes");
+        assert!(t.pass(&None), "no value (nothing playing) always passes");
+    }
+}

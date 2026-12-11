@@ -102,6 +102,7 @@ dependencies = [
  "base64 0.22.1",
  "immersion-commands",
  "immersion-core",
+ "immersion-mpv",
  "immersion-native",
  "immersion-platform",
  "immersion-torrent",
@@ -2289,6 +2290,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "immersion-mpv"
+version = "0.4.0-1"
+dependencies = [
+ "libc",
+ "libloading 0.8.9",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "immersion-native"
 version = "0.4.0-1"
 dependencies = [
@@ -2333,6 +2345,7 @@ dependencies = [
  "addon-protocol",
  "anyhow",
  "axum",
+ "immersion-mpv",
  "immersion-platform",
  "librqbit",
  "reqwest 0.12.28",
@@ -2727,7 +2740,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b76d3d67eb285f611b14654cd097f52eb7e83acc2b59913147f8ac695b61149"
 dependencies = [
  "gtk-sys",
- "libloading",
+ "libloading 0.9.1",
 ]
 
 [[package]]
@@ -2743,6 +2756,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "328c4789d42200f1eeec05bd86c9c13c7f091d2ba9a6ea35acdf51f31bc0f043"
 dependencies = [
  "pkg-config",
+]
+
+[[package]]
+name = "libloading"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+dependencies = [
+ "cfg-if",
+ "windows-link",
 ]
 
 [[package]]

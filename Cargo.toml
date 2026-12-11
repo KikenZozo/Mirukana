@@ -11,6 +11,7 @@ members = [
     "crates/core",
     "crates/licensing",
   "crates/immersion-torrent",
+  "crates/immersion-mpv",
 ]
 
 [workspace.package]

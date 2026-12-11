@@ -29,12 +29,16 @@ pub fn free_port() -> u16 {
 }
 
 pub async fn fixture() -> Fixture {
+    fixture_with_main(bytes(7, MAIN_LEN)).await
+}
+
+/// Same torrent with other bytes for `b_main.bin` (e.g. a real video file).
+pub async fn fixture_with_main(main: Vec<u8>) -> Fixture {
     let seed_root = tempfile::tempdir().unwrap();
     let leech_root = tempfile::tempdir().unwrap();
     let pack = seed_root.path().join("pack");
     std::fs::create_dir_all(&pack).unwrap();
     // file order in a torrent is by path: `a_side.bin` is index 0, `b_main.bin` index 1 (so "index 0" is NOT the answer)
-    let main = bytes(7, MAIN_LEN);
     std::fs::write(pack.join("a_side.bin"), bytes(3, SIDE_LEN)).unwrap();
     std::fs::write(pack.join("b_main.bin"), &main).unwrap();
 

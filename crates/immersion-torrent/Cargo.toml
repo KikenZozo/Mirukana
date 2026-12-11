@@ -17,6 +17,7 @@ thiserror = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
+immersion-mpv = { path = "../immersion-mpv" }
 tempfile = { workspace = true }
 reqwest = { workspace = true }
 addon-protocol = { workspace = true, features = ["client"] }

@@ -47,3 +47,7 @@ body > .notice { margin:0; }
 .tr .tr-err { color:#ff9b9b; }
 .tr .tr-btn { pointer-events:auto; font-size:12px; padding:2px 8px; margin-left:4px; }
 .compact .tr .tr-text { font-size:13px; }
+
+/* native mpv player: the video is in mpv's window, the page keeps the study tools */
+.mpvstage .tr { position:static; transform:none; max-width:100%; margin-top:8px; }
+.mpvstage #mpvinfo { margin-bottom:0; }

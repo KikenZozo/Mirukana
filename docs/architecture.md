@@ -30,26 +30,45 @@ Video: local files via Tauri's asset protocol (scope extended only for folders t
 addon streams via the addon's own URL straight into `<video>`.
 
 ## Lecteur vidéo
-**Choix : l'élément `<video>` natif de la webview** (WebKitGTK sous Linux, WebView2 sous Windows,
-WKWebView sous macOS). Pas de `libmpv` dans cette itération.
+**Deux lecteurs, un seul contrat : le lecteur reçoit une adresse ou un chemin et ne passe jamais par l'IPC.**
 
-*Pourquoi.* Il couvre les besoins actuels sans dépendance native supplémentaire : lecture d'URL
-directes et de fichiers locaux, accélération matérielle fournie par la plateforme, pistes
-multiples (une seule piste audio sélectionnable via l'API de la webview), `playbackRate` avec
-`preservesPitch` (ralentissement sans changer la hauteur) et boucle A-B pilotée en JS. Les
-sous-titres sont affichés par l'application elle-même (SRT/VTT/ASS analysés dans `core`, rendus en
-HTML sous la vidéo), ce qui permet le survol/clic dictionnaire et l'affichage bilingue.
+1. **libmpv (application de bureau, si libmpv est installé)** — crate `immersion-mpv`. mpv lit tout (MKV, HEVC, AV1, ASS complet via libass,
+   toutes les pistes audio et de sous-titres, y compris **intégrées**). Il dessine dans **sa propre fenêtre native** (pas d'incrustation dans la
+   webview : dépendante de la plateforme et fragile). La page reste la fenêtre d'étude : elle reçoit l'état de lecture et le **texte de la ligne de
+   sous-titres en cours** (`sub-text`, `secondary-sub-text`) par l'événement Tauri `mpv`, ce qui garde le clic-dictionnaire, la traduction,
+   l'analyse et Anki, et pilote mpv par `mpv_control` (pause, saut, vitesse, boucle A-B native, pistes, ajout d'un fichier de sous-titres).
+   La traduction automatique est aussi dessinée **par mpv sur la vidéo** (`osd-overlay`).
+   * libmpv est chargé avec `dlopen` à l'exécution (pas de lien à la compilation) : sans libmpv l'application démarre normalement
+     (`mpv_available` répond pourquoi) et utilise le lecteur 2. Aucune configuration ni aucun script de l'utilisateur ne sont chargés (`config=no`,
+     `load-scripts=no`, `ytdl=no`) : même comportement partout.
+   * `mpv_open` n'accepte qu'un **fichier existant** ou une adresse **http(s)** : la chaîne vient de la page, `file:`, `edl:`, `ytdl:`, `lavf:`
+     etc. sont refusés. `mpv_control` est une énumération d'actions aux arguments vérifiés, jamais une commande mpv libre.
+   * **Installation de libmpv** (non embarquée pour l'instant) : Linux `libmpv2` (Debian/Ubuntu), macOS `brew install mpv`,
+     Windows `libmpv-2.dll` à côté de l'exécutable. *Seul Linux a été exercé ; Windows et macOS n'ont pas été testés.*
+   * Test : `crates/immersion-mpv/tests/headless.rs` fait tourner le **vrai libmpv** (sans fenêtre ni son) sur un MKV de 17 Ko avec ASS et SRT
+     intégrés ; `crates/immersion-torrent/tests/mpv_stream.rs` joue ce MKV **à travers le moteur local** (pair → HTTP avec Range → mpv → texte ASS).
+     Les tests se déclarent « SKIPPED » si libmpv est absent.
+2. **`<video>` de la webview (repli, et version web)** : WebKitGTK/WebView2/WKWebView. Limites : ASS affiché en texte seulement, codecs selon la
+   webview (un MKV/HEVC n'est pas lisible partout), pas de piste intégrée sélectionnable. Les sous-titres sont affichés par l'application
+   (SRT/VTT/ASS analysés dans `core`, rendus en HTML) : clic dictionnaire, affichage bilingue.
 
-*Limites connues.*
-1. **ASS/SSA** : le texte est affiché mais pas les styles, positions, effets ni le karaoké.
-2. Les codecs lisibles dépendent de la webview (ex. WebKitGTK : dépend des plugins GStreamer
-   installés ; HEVC/AV1 non garantis). Un MKV n'est pas lisible partout.
-3. Une seule piste audio sélectionnable de façon fiable ; pas de choix de piste embarquée.
-4. Aucune vérification d'écoute possible dans les tests automatisés (voir smoke test).
+*Limites des tests.* Aucune écoute ni aucun rendu vidéo réel n'a été vérifié ici (mpv sans fenêtre, Chromium sans carte graphique) ; la fenêtre mpv
+n'a donc pas été vue. La page est testée dans Chromium avec un faux shell (`frontend/tests/e2e/player-mpv.mjs`).
 
-*Plan.* Évaluer `libmpv` (rendu embarqué, ASS complet via libass, toutes pistes/codecs) dès que les
-sous-titres ASS/SSA stylés ou les MKV multipistes deviennent un besoin réel. Le contrat reste
-identique : le lecteur reçoit une **URL** (`asset://` ou celle de l'addon) et ne passe jamais par l'IPC.
+## Sous-titres en ligne (Jimaku, miroir ajatt)
+
+Bouton « Sous-titres en ligne… » du lecteur (jamais en arrière-plan ; seuls le titre et le numéro d'épisode partent). `crates/core/src/subsources.rs` :
+* **jimaku.cc** : API REST documentée (`/api/openapi.json`) ; **clé d'API personnelle obligatoire** (Réglages → Sous-titres en ligne), stockée
+  localement, jamais renvoyée à la page, **envoyée uniquement à jimaku.cc**. Recherche par identifiant AniList (repli : titre exact), puis
+  `/entries/{id}/files?episode=N`. Les liens de téléchargement hors de jimaku.cc et les archives sont écartés.
+  *Vérifié : le contrat OpenAPI et la réponse 401 sans clé ; **non vérifié avec une vraie clé** (aucune ici) — un test réel est prêt :
+  `JIMAKU_API_KEY=… cargo test -p immersion-native --test commands -- --ignored live_subtitle`.*
+* **subtitles.ajatt.top** (miroir de kitsunekko, sans clé) : catalogue statique (index ~3,6 Mo, gardé 7 jours) ; pas d'identifiant AniList, donc
+  recherche par titre : correspondance exacte d'abord, sinon « contient » — ce qui peut être une autre saison, d'où le **nom de l'entrée affiché à côté
+  de chaque fichier**. L'épisode est lu dans le nom du fichier. *Vérifié en réel* (index, entrée, fichier téléchargé et analysé).
+* Chaque fournisseur rend sa propre note (`needs_key`, `bad_key`, `rate_limited`, `error`) : l'un en panne ne masque pas l'autre.
+* Les fichiers rejoignent la liste des sous-titres japonais ; avec mpv, ils sont écrits dans le cache puis ajoutés comme pistes.
+* Points d'accès : `IMMERSION_JIMAKU_ENDPOINT`, `IMMERSION_AJATT_ENDPOINT` (tests hermétiques).
 
 *Pas d'octets vidéo dans l'IPC (CA7).* Fichier local : le webview lit `asset://` (protocole
 d'assets Tauri, portée étendue seulement aux dossiers choisis par l'utilisateur). Flux d'addon :
@@ -187,7 +206,7 @@ Compromis assumé : la feature `native` de `core` n'existe plus que comme marque
 | Plateforme | Limite | Statut |
 |---|---|---|
 | **Linux (WebKitGTK 2.52.6)** | `preservesPitch = false` avec `playbackRate ≠ 1` posés avant `play()` ⇒ **aucun son** ; posés après le début de la lecture ⇒ la hauteur ne change pas (440 Hz mesuré). Constaté à l'identique avec `<audio>` et `<video>` nus (page vide, sans notre code) et avec Vorbis, MP3, Opus, AAC (`scripts/audio_pp_probe.py`, `docs/audio/probe.json`). **Ce n'est pas un bug de l'application** : limite de la plateforme, assumée. L'application n'utilise que `preservesPitch = true` ; ne pas proposer « changer la hauteur » sous Linux. Note visible dans l'écran Soutenir. | confirmé |
-| Linux | Codecs : dépendent des plugins GStreamer installés (HEVC/AV1 non garantis) ; ASS/SSA affiché en texte seulement | confirmé / connu |
+| Linux | Lecteur de la webview : codecs selon GStreamer (HEVC/AV1 non garantis), ASS en texte seulement — **libmpv les contourne** | confirmé / connu |
 | **Windows (WebView2)** | `preservesPitch = false`, codecs HEVC/AV1, polices japonaises, `asset://` : **non vérifiés** | ⚠ jamais testé |
 | **macOS (WKWebView)** | idem ; DMG construit mais jamais lancé ; pas de WebDriver pour WKWebView (pas d'E2E possible avec tauri-driver) | ⚠ jamais testé |
 | Toutes | Pas de pitch-shift sans préservation sur WebKitGTK ; ASS stylé/karaoké non rendu ; une seule piste audio sélectionnable | connu |
@@ -208,7 +227,7 @@ La composition des commandes est désormais dans `immersion-commands` (sans Taur
 
 **Limitations connues du web.**
 * **Pas de bibliothèque locale** (pas de parcours de dossiers ni d'`asset://`) ; éventuellement File System Access API, Chromium seulement.
-* **Codecs** : ceux du navigateur (H.264/AAC partout, VP9/Opus/WebM, HEVC/AV1 variables) ; pas de libmpv.
+* **Codecs** : ceux du navigateur (H.264/AAC partout, VP9/Opus/WebM, HEVC/AV1 variables)  ; la version web n'a pas de libmpv (lecteur mpv : application de bureau seulement).
 * **Sous-titres ASS** dégradés : conversion en VTT (perte des styles/karaoké) ou `libass-wasm` (poids, complexité).
 * **CORS** : un addon doit répondre avec `Access-Control-Allow-Origin` (le SDK le fait ; un addon tiers non). Pas de proxy fourni par le projet (C5) : un addon sans CORS ne fonctionnera pas en web.
 * Mixed content : une page HTTPS ne peut pas appeler un addon `http://` (hors `localhost`).
@@ -254,7 +273,7 @@ Token `IMS1.<payload>.<sig>` signed Ed25519 **offline**; the app embeds only the
 ```bash
 cargo test --workspace --features app-tauri/dev-keys && cargo clippy --workspace --all-targets --features app-tauri/dev-keys -- -D warnings
 cargo build -p app-tauri --features custom-protocol,dev-keys   # dev only; release builds inject the keys (docs/release.md)
-node --test frontend/tests/sources.test.mjs frontend/tests/langs.test.mjs frontend/tests/translation.test.mjs   # UI rendering tests (sources, dictionary languages)
+node --test frontend/tests/sources.test.mjs frontend/tests/langs.test.mjs frontend/tests/translation.test.mjs frontend/tests/mpv.test.mjs frontend/tests/subtitles-online.test.mjs   # UI rendering tests (sources, dictionary languages)
 scripts/run_e2e_ci.sh                            # runtime E2E scenario (see docs/runtime-smoke-test.md)
 ```
 A binary built without `--features custom-protocol` does not embed the frontend (blank window).

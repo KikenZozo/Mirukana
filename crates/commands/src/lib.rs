@@ -20,6 +20,7 @@ use immersion_core::dictionary::{self, Dictionary};
 use immersion_core::flashcards::{Flashcard, Flashcards};
 use immersion_core::goals::{Goal, GoalKind, Goals, Period};
 use immersion_core::idmap::{self, IdMap, Mapping};
+use immersion_core::subsources::{self, SubSources, TitleNames};
 use immersion_core::translate::{self, TranslateError, Translator};
 use immersion_core::library::Library;
 use immersion_core::profiles::{Profiles, DEFAULT_PROFILE_ID};
@@ -53,6 +54,9 @@ pub struct Config {
     pub anilist_endpoint: Option<String>,
     /// Where AniList ids are translated to the ids addons understand (metadata service, never a source).
     pub id_map_endpoint: String,
+    /// Online subtitle providers (searched only when the user asks).
+    pub jimaku_endpoint: String,
+    pub ajatt_endpoint: String,
     /// Machine translation service for one sentence (only ever called after the user's explicit opt-in).
     pub translate_endpoint: String,
     /// Where the project publishes the dictionary asset.
@@ -72,6 +76,8 @@ impl Config {
             anilist_endpoint: None,
             id_map_endpoint: idmap::DEFAULT_ENDPOINT.to_string(),
             translate_endpoint: translate::DEFAULT_ENDPOINT.to_string(),
+            jimaku_endpoint: subsources::JIMAKU_ENDPOINT.to_string(),
+            ajatt_endpoint: subsources::AJATT_ENDPOINT.to_string(),
             dict_manifest_url: dict_install::DEFAULT_MANIFEST_URL.to_string(),
             dev_keys: false,
             env: Arc::new(|_| None),
@@ -92,6 +98,7 @@ pub struct App {
     pub catalog: Catalog,
     pub idmap: IdMap,
     pub translator: Translator,
+    pub subsources: SubSources,
     pub library: Library,
     pub profiles: Profiles,
     pub flashcards: Flashcards,
@@ -134,6 +141,7 @@ impl App {
             catalog,
             idmap: IdMap::new(ctx.clone(), http.clone(), &config.id_map_endpoint),
             translator: Translator::new(ctx.clone(), http.clone(), &config.translate_endpoint),
+            subsources: SubSources::new(ctx.clone(), http.clone(), &config.jimaku_endpoint, &config.ajatt_endpoint),
             library: Library::new(ctx.clone()),
             profiles: Profiles::new(ctx.clone()),
             flashcards: Flashcards::new(ctx.clone()),
@@ -210,6 +218,10 @@ impl App {
 
     async fn pref_or(&self, key: &str, default: &str) -> String {
         self.profiles.get_pref(self.active_profile().await, key).await.ok().flatten().unwrap_or_else(|| default.to_string())
+    }
+
+    async fn jimaku_key(&self) -> Option<String> {
+        self.db.get_setting("jimaku_key").await.ok().flatten().filter(|k| !k.is_empty())
     }
 
     async fn machine_consented(&self) -> bool {
@@ -369,6 +381,31 @@ impl App {
                 self.ok(self.addons.subtitles_multi("anime", &ids).await.map_err(e)?)
             }
 
+            // ---- online subtitle providers: searched only when the user presses the button. The Jimaku key is the user's own;
+            // it is stored locally, never returned, and only ever sent to jimaku.cc.
+            "subtitle_sources_search" => {
+                let titles: TitleNames = a.de("titles")?;
+                let id = u32::try_from(a.i64("anilistId")?).map_err(|_| "invalid anilistId".to_string())?;
+                let key = self.jimaku_key().await;
+                let r = self.subsources.search(id, &titles, a.opt_u32("episode"), key.as_deref()).await;
+                let items: Vec<Value> = r.files.iter().map(|f| json!({ "lang": "ja", "url": f.url, "addon_id": f.provider, "name": f.name, "entry": f.entry, "format": f.format, "size": f.size, "episode": f.episode })).collect();
+                self.ok(json!({ "items": items, "notes": r.notes }))
+            }
+            "jimaku_key_status" => self.ok(json!({ "has_key": self.jimaku_key().await.is_some() })),
+            "jimaku_key_set" => {
+                let key = a.str("key")?;
+                let key = key.trim();
+                if key.chars().any(|c| c.is_control() || c.is_whitespace()) || key.len() > 200 {
+                    return Err("this does not look like an API key".into());
+                }
+                if key.is_empty() {
+                    self.db.delete_setting("jimaku_key").await.map_err(e)?;
+                } else {
+                    self.db.put_setting("jimaku_key", key).await.map_err(e)?;
+                }
+                self.ok(json!({ "has_key": !key.is_empty() }))
+            }
+
             // ---- subtitles
             "subtitles_load" => {
                 let primary = parse_subtitles(&self.fetch_text(&a.str("url")?).await?);
@@ -380,6 +417,8 @@ impl App {
                     None => self.ok(pair_bilingual(&primary, &[])),
                 }
             }
+            // a subtitle file's decoded text (the shell hands it to the native player)
+            "subtitle_text" => self.ok(json!({ "text": self.fetch_text(&a.str("url")?).await? })),
             // any subtitle URL → WebVTT for a <track> (ASS keeps text and timing only: `lossy: true`)
             "subtitles_vtt" => self.ok(immersion_core::study::subtitles_to_vtt(&self.fetch_text(&a.str("url")?).await?)),
             "subtitles_parse" => self.ok(pair_bilingual(&parse_subtitles(&a.str("text")?), &[])),
@@ -624,7 +663,14 @@ impl App {
         if !matches!(u.scheme(), "http" | "https") {
             return Err("only http(s) subtitle URLs are allowed".into());
         }
-        let resp = self.http.get(u.as_str(), &HttpOptions::default().timeout(15_000).max_bytes(2 * 1024 * 1024)).await.map_err(e)?;
+        let mut opts = HttpOptions::default().timeout(15_000).max_bytes(2 * 1024 * 1024);
+        // the user's Jimaku key goes to Jimaku and nowhere else (its download links may need it)
+        if self.subsources.jimaku_host().is_some_and(|h| u.host_str() == Some(h.as_str())) {
+            if let Some(key) = self.jimaku_key().await {
+                opts = opts.header("Authorization", &key);
+            }
+        }
+        let resp = self.http.get(u.as_str(), &opts).await.map_err(e)?;
         if !resp.is_success() {
             return Err(format!("the subtitle server answered HTTP {}", resp.status));
         }

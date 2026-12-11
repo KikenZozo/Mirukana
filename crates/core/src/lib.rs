@@ -33,6 +33,7 @@ pub mod library;
 pub mod profiles;
 pub mod stats;
 pub mod store;
+pub mod subsources;
 pub mod stream_filters;
 pub mod study;
 pub mod translate;
