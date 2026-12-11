@@ -97,17 +97,17 @@ fn source_error(err: &immersion_torrent::TorrentError) -> String {
     }
 }
 
-/// Opens a source that only has an `infoHash` (+ optional `fileIdx`) with the local streaming engine and answers
+/// Opens a source that only has an `infoHash` (+ optional `fileIdx` and the addon's `sources`, whose trackers are filtered) with the local streaming engine and answers
 /// `{"url": "http://127.0.0.1:<port>/…"}`: the player reads that address directly, no video byte goes through the IPC.
 /// Without `fileIdx` the largest file of the source is played. The engine starts on the first call, never before.
 #[tauri::command]
-pub async fn play_torrent(app: AppHandle, s: State<'_, Shared>, info_hash: String, file_idx: Option<usize>) -> Res {
-    use immersion_torrent::{magnet_uri, TorrentError, TorrentSession};
+pub async fn play_torrent(app: AppHandle, s: State<'_, Shared>, info_hash: String, file_idx: Option<usize>, sources: Option<Vec<String>>) -> Res {
+    use immersion_torrent::{magnet_uri_with_sources, TorrentError, TorrentSession};
     let fail = |err: TorrentError| {
         eprintln!("play_torrent: {err}");
         source_error(&err)
     };
-    let magnet = magnet_uri(&info_hash).map_err(fail)?;
+    let magnet = magnet_uri_with_sources(&info_hash, &sources.unwrap_or_default()).map_err(fail)?;
     let engine = s
         .torrents
         .get_or_try_init(|| async {

@@ -79,8 +79,8 @@ Implémentation : `core::stream_filters::source_view` (champ `engine` de chaque 
 * **Réseau (C1)** : rien ne démarre au lancement. La session (DHT, pairs) est créée par le **premier** `play_torrent`, donc par un clic
   de l'utilisateur ; `Shared.torrents` est un `OnceCell` vide jusque-là. Rien n'est écrit hors du dossier de données
   (`app_cache_dir()/sources`) : ni persistance de session, ni état DHT.
-* **Flux** : `play_torrent` valide l'`infoHash` (40 hex ; construit `magnet:?xt=urn:btih:…` lui-même, donc un addon ne peut pas
-  injecter d'autres paramètres), ajoute la source **en pause** (résolution des métadonnées, 60 s max), choisit le fichier
+* **Flux** : `play_torrent` valide l'`infoHash` (40 hex) et filtre les trackers du champ `sources` de l'addon (`trackers_from_sources` : `tracker:` seulement, `udp`/`http`/`https`, hôte public, 12 max) ; il construit lui-même `magnet:?xt=urn:btih:…&tr=…` (valeurs encodées), donc un addon ne peut pas
+  injecter d'autres paramètres ni faire contacter une adresse locale, ajoute la source **en pause** (résolution des métadonnées, 60 s max), choisit le fichier
   (`fileIdx`, sinon le plus gros), ne télécharge **que ce fichier** (`only_files`), démarre, et répond `{"url": "http://127.0.0.1:<port>/torrents/<hash>/stream/<n>"}`.
   Le lecteur lit cette URL : aucun octet vidéo ne passe par l'IPC (CA7) et rien n'est relayé (l'application ne proxifie pas un flux d'addon).
 * **Serveur local** (`immersion-torrent/src/server.rs`) : boucle locale uniquement, port libre choisi par l'OS, **une seule route en lecture**

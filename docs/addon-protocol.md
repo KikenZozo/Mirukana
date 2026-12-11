@@ -68,8 +68,11 @@ All answers are `200` with JSON. **Unknown id → empty list, not an error.**
   file is played when absent) — played by the **desktop application only**, which opens the source with a
   local engine and gives the player the address of a local stream (`docs/architecture.md`, « Sources
   `infoHash` dans l'interface »). The web build lists these sources greyed out, with the reason. A malformed
-  `infoHash` is listed greyed out too and never reaches the engine. Other fields an addon may send
-  (`behaviorHints`, `sources`, …) are ignored.
+  `infoHash` is listed greyed out too and never reaches the engine.
+* `sources` — optional, with an `infoHash`: `tracker:<announce url>` and `dht:<infohash>` entries telling where to find
+  peers. Only `tracker:` entries are used, and only `udp`/`http`/`https` URLs with a public host (no credentials, no
+  `localhost`, loopback, private or link-local address), at most 12. Other fields an addon may send
+  (`behaviorHints`, …) are ignored.
 * Optional hints (ignored when absent) let clients filter and sort: `size` (bytes), `published`
   (Unix seconds), `subLangs` (ISO 639 codes of subtitles shipped with the source). Resolution and
   codec are read from `name`/`title` (`1080p`, `HEVC`, `x264`, `AV1`, `4K`, …) — write them there.

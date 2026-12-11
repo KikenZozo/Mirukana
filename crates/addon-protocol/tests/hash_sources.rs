@@ -61,6 +61,9 @@ async fn info_hash_and_file_idx_are_extracted_and_extra_fields_are_tolerated() {
     assert!(!a.is_playable(), "a hash source is not a direct URL");
     assert!(a.title.as_deref().unwrap().contains("12.4 GB"));
 
+    assert_eq!(a.sources, ["tracker:udp://tracker.example:1337/announce".to_string(), format!("dht:{HASH_A}")], "`sources` is kept as the addon wrote it");
+    assert!(parsed.items[1].sources.is_empty() && parsed.items[2].sources.is_empty());
+
     let b = &parsed.items[1];
     assert_eq!((b.info_hash.as_deref(), b.file_idx), (Some(HASH_B), None), "no fileIdx: the player takes the largest file");
 
@@ -94,5 +97,8 @@ fn a_hash_source_survives_a_round_trip_through_the_ui_json() {
     let ui = serde_json::to_value(&s).unwrap();
     assert_eq!(ui["infoHash"], HASH_A);
     assert_eq!(ui["fileIdx"], 3);
+    assert_eq!(ui["sources"][0], "tracker:udp://tracker.example:1337/announce", "the UI gets `sources` back to hand to the engine");
     assert!(ui.get("url").is_none());
+    let none: Stream = serde_json::from_value(response()["streams"][1].clone()).unwrap();
+    assert!(serde_json::to_value(&none).unwrap().get("sources").is_none(), "an empty list is not serialised");
 }

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use addon_protocol::{normalize_base_url, AddonClient, ClientConfig};
 use common::*;
-use immersion_torrent::magnet_uri;
+use immersion_torrent::magnet_uri_with_sources;
 use reqwest::header::{CONTENT_RANGE, RANGE};
 use reqwest::StatusCode;
 use serde_json::json;
@@ -24,7 +24,8 @@ async fn a_hash_source_from_an_addon_is_played_through_the_local_engine() {
     let addon = MockServer::start().await;
     let body = json!({ "streams": [
         { "name": "mock\n1080p", "title": "episode\n👤 3", "infoHash": f.hash.to_uppercase(), "fileIdx": 1,
-          "behaviorHints": { "filename": "b_main.bin" }, "sources": [format!("dht:{}", f.hash)] },
+          "behaviorHints": { "filename": "b_main.bin" },
+          "sources": [format!("dht:{}", f.hash), "tracker:udp://tracker.example:6969/announce", "tracker:http://127.0.0.1:1/announce"] },
         { "name": "mock\nauto", "infoHash": f.hash }
     ]});
     Mock::given(method("GET")).and(path("/stream/movie/tt1234567.json")).respond_with(ResponseTemplate::new(200).set_body_json(body)).mount(&addon).await;
@@ -37,7 +38,8 @@ async fn a_hash_source_from_an_addon_is_played_through_the_local_engine() {
     let c = client_http();
     for (st, expect_idx) in streams.iter().zip([1usize, 1]) {
         // what `play_torrent` does with `infoHash` / `fileIdx`
-        let magnet = magnet_uri(st.info_hash.as_deref().unwrap()).unwrap();
+        let magnet = magnet_uri_with_sources(st.info_hash.as_deref().unwrap(), &st.sources).unwrap();
+        assert_eq!(magnet.matches("&tr=").count(), if st.sources.is_empty() { 0 } else { 1 }, "only the public tracker survives the filter: {magnet}");
         let hash = engine.add_magnet(&magnet).await.unwrap();
         let url = engine.get_stream_url(&hash, st.file_idx.map(|i| i as usize)).await.unwrap();
         assert!(url.ends_with(&format!("/stream/{expect_idx}")), "{url}");

@@ -131,7 +131,7 @@ async function openSource(s, btn, subs, m) {
     btn.disabled = true; btn.textContent = 'Connexion…';
     const note = btn.closest('.source').appendChild(document.createElement('div'));
     note.className = 'dim reason'; note.textContent = 'Recherche de la source, cela peut prendre jusqu’à une minute…';
-    try { url = (await call('play_torrent', { infoHash: s.infoHash, fileIdx: s.fileIdx ?? null })).url; }
+    try { url = (await call('play_torrent', { infoHash: s.infoHash, fileIdx: s.fileIdx ?? null, sources: s.sources ?? [] })).url; }
     catch (e) { note.className = 'err reason'; note.textContent = String(e); return; }
     finally { btn.disabled = false; btn.textContent = label; }
     note.remove();

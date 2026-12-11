@@ -76,6 +76,83 @@ pub fn magnet_uri(info_hash: &str) -> Result<String, TorrentError> {
     Ok(format!("magnet:?xt=urn:btih:{}", normalize_info_hash(info_hash)?))
 }
 
+/// At most this many trackers are used for one source.
+pub const MAX_TRACKERS: usize = 12;
+
+/// Trackers out of an addon's `sources` array (`tracker:<url>` entries; `dht:` entries and anything else are ignored).
+///
+/// The text comes from a third party, so each tracker is parsed and kept only when it is an `udp`, `http` or `https` URL
+/// with a host, no credentials, and **not a local one** (`localhost`, loopback, private, link-local or unspecified
+/// addresses): an addon must not be able to make the application send requests to the user's own machine or network.
+/// Duplicates are dropped and the list is capped at [`MAX_TRACKERS`]. A hostname that *resolves* to a private address
+/// is not detected here.
+pub fn trackers_from_sources(sources: &[String]) -> Vec<String> {
+    use std::net::IpAddr;
+    use url::{Host, Url};
+
+    fn is_local(ip: IpAddr) -> bool {
+        match ip {
+            IpAddr::V4(v) => v.is_loopback() || v.is_private() || v.is_link_local() || v.is_unspecified() || v.is_broadcast() || v.octets()[0] == 100 && (64..128).contains(&v.octets()[1]),
+            IpAddr::V6(v) => {
+                let seg = v.segments();
+                v.is_loopback() || v.is_unspecified() || (seg[0] & 0xfe00) == 0xfc00 || (seg[0] & 0xffc0) == 0xfe80
+                    || v.to_ipv4_mapped().is_some_and(|m| is_local(IpAddr::V4(m)))
+            }
+        }
+    }
+
+    let mut out: Vec<String> = Vec::new();
+    for entry in sources {
+        let Some(raw) = entry.trim().strip_prefix("tracker:") else { continue };
+        if raw.len() > 256 {
+            continue;
+        }
+        let Ok(u) = Url::parse(raw) else { continue };
+        let host_ok = match u.host() {
+            Some(Host::Domain(d)) => {
+                let d = d.to_ascii_lowercase();
+                d != "localhost" && !d.ends_with(".localhost") && !d.ends_with(".local") && !d.ends_with(".internal")
+            }
+            Some(Host::Ipv4(ip)) => !is_local(IpAddr::V4(ip)),
+            Some(Host::Ipv6(ip)) => !is_local(IpAddr::V6(ip)),
+            None => false,
+        };
+        if matches!(u.scheme(), "udp" | "http" | "https") && host_ok && u.username().is_empty() && u.password().is_none() {
+            let t = u.to_string();
+            if !out.contains(&t) {
+                out.push(t);
+            }
+        }
+        if out.len() == MAX_TRACKERS {
+            break;
+        }
+    }
+    out
+}
+
+/// Percent-encodes everything but the RFC 3986 unreserved characters (what a magnet's `tr=` value needs).
+fn encode_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// `magnet:?xt=urn:btih:{hash}&tr=…`: like [`magnet_uri`] plus the trackers that [`trackers_from_sources`] accepted.
+pub fn magnet_uri_with_sources(info_hash: &str, sources: &[String]) -> Result<String, TorrentError> {
+    let mut m = magnet_uri(info_hash)?;
+    for t in trackers_from_sources(sources) {
+        m.push_str("&tr=");
+        m.push_str(&encode_component(&t));
+    }
+    Ok(m)
+}
+
 impl TorrentSession {
     /// Starts the engine with the default settings. Downloaded pieces are written under `download_dir`.
     pub async fn new(download_dir: PathBuf) -> Result<Self, TorrentError> {
@@ -194,6 +271,44 @@ mod tests {
         for bad in ["", "abc", &"g".repeat(40), &"a".repeat(41), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&tr=http://x"] {
             assert!(matches!(normalize_info_hash(bad), Err(TorrentError::InvalidInfoHash)), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn trackers_come_from_tracker_entries_only_and_are_filtered() {
+        let src = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let ok = trackers_from_sources(&src(&[
+            "tracker:udp://tracker.example:1337/announce",
+            "dht:0123456789abcdef0123456789abcdef01234567",
+            "tracker:https://t.example/announce?x=1",
+            "tracker:udp://tracker.example:1337/announce", // duplicate
+            "tracker:http://8.8.8.8:80/a",
+            "tracker:udp://[2606:4700::1111]:6969/a",
+        ]));
+        assert_eq!(ok, ["udp://tracker.example:1337/announce", "https://t.example/announce?x=1", "http://8.8.8.8/a", "udp://[2606:4700::1111]:6969/a"]);
+
+        for bad in [
+            "tracker:udp://localhost:80/a", "tracker:http://127.0.0.1:8080/a", "tracker:http://10.0.0.5/a", "tracker:http://192.168.1.1/a",
+            "tracker:http://169.254.169.254/latest/meta-data", "tracker:http://100.64.0.1/a", "tracker:http://0.0.0.0/a", "tracker:http://[::1]/a",
+            "tracker:http://[fd00::1]/a", "tracker:http://[::ffff:127.0.0.1]/a", "tracker:http://printer.local/a", "tracker:http://user:pw@t.example/a",
+            "tracker:ftp://t.example/a", "tracker:file:///etc/passwd", "tracker:not a url", "tracker:", "udp://t.example:1/a", "dht:abc",
+        ] {
+            assert!(trackers_from_sources(&src(&[bad])).is_empty(), "{bad} must be refused");
+        }
+        let many: Vec<String> = (0..50).map(|i| format!("tracker:udp://t{i}.example:1/a")).collect();
+        assert_eq!(trackers_from_sources(&many).len(), MAX_TRACKERS);
+        assert!(trackers_from_sources(&[format!("tracker:udp://t.example/{}", "a".repeat(300))]).is_empty());
+    }
+
+    #[test]
+    fn the_magnet_carries_encoded_trackers_and_nothing_an_addon_could_inject() {
+        let h = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(magnet_uri_with_sources(h, &[]).unwrap(), magnet_uri(h).unwrap());
+        let m = magnet_uri_with_sources(h, &["tracker:udp://t.example:1337/announce?a=1&b=2".into(), "tracker:udp://u.example/x#&dn=evil".into()]).unwrap();
+        let parsed = librqbit::Magnet::parse(&m).unwrap();
+        assert_eq!(parsed.as_id20().unwrap().as_string(), h);
+        assert_eq!(parsed.trackers, ["udp://t.example:1337/announce?a=1&b=2", "udp://u.example/x#&dn=evil"], "round trip through the real magnet parser");
+        assert!(parsed.name.is_none(), "an addon cannot smuggle `dn`/`so`/`xt` through a tracker value");
+        assert!(matches!(magnet_uri_with_sources("zz", &[]), Err(TorrentError::InvalidInfoHash)));
     }
 
     #[test]

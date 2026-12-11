@@ -50,6 +50,10 @@ pub struct Stream {
     pub info_hash: Option<String>,
     #[serde(default, rename = "fileIdx", skip_serializing_if = "Option::is_none")]
     pub file_idx: Option<u32>,
+    /// Where to find peers for an `infoHash` source (Stremio protocol): `tracker:<announce url>` and `dht:<infohash>` entries.
+    /// Untrusted text; the player validates it before using it (`immersion_torrent::trackers_from_sources`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
     /// Optional hints an addon may give so that clients can filter and sort (protocol v1 extension).
     /// Size of the file in bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
