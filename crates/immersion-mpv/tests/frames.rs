@@ -81,9 +81,14 @@ fn an_hevc_10_bit_video_is_decoded_and_rendered_to_memory() {
 fn a_resize_gives_a_new_picture_even_while_paused_and_resend_repeats_it() {
     let Some((mpv, seen)) = start(true) else { return };
     mpv.command(&["loadfile", &clip()]).unwrap();
-    wait_for("the first picture", || seen.count.load(Ordering::SeqCst) >= 1);
+    // the very first frame is black (before the file is opened): wait for the real picture
+    let real = |want: Option<(u32, u32)>| {
+        let g = seen.last.lock().unwrap();
+        matches!(&*g, Some((w, h, px)) if want.is_none_or(|s| s == (*w, *h)) && describe(*w, *h, px).0 > 20.0)
+    };
+    wait_for("the first real picture", || real(None));
     mpv.resize(320, 180);
-    wait_for("a picture at the new size", || matches!(&*seen.last.lock().unwrap(), Some((320, 180, _))));
+    wait_for("a real picture at the new size", || real(Some((320, 180))));
     let before = seen.count.load(Ordering::SeqCst);
     mpv.resend();
     wait_for("the resent picture", || seen.count.load(Ordering::SeqCst) > before);
