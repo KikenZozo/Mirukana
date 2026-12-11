@@ -37,3 +37,13 @@ svg.chart rect { fill:var(--acc); } svg.chart text { fill:var(--dim); font-size:
 .bar { height:8px; background:#222c42; border-radius:4px; margin:6px 0; } .bar div { height:100%; background:var(--acc); border-radius:4px; }
 .sent { font-size:20px; line-height:2; } .tok { padding:0 2px; border-radius:3px; } .tok.hit { background:#3a4b78; } rt { font-size:10px; color:var(--dim); }
 body > .notice { margin:0; }
+
+/* translation overlay: small, translucent, above the native control bar; never blocks the video except on its own buttons */
+.stage { position:relative; }
+.tr { position:absolute; left:50%; transform:translateX(-50%); bottom:64px; max-width:80%; text-align:center; pointer-events:none; }
+.tr:empty { display:none; }
+.tr .tr-text, .tr .tr-hint { display:inline-block; padding:4px 10px; border-radius:6px; background:rgba(5,7,11,.55); color:#f0f3fa; font-size:15px; line-height:1.35; }
+.tr .tr-hint { font-size:13px; color:var(--dim); }
+.tr .tr-err { color:#ff9b9b; }
+.tr .tr-btn { pointer-events:auto; font-size:12px; padding:2px 8px; margin-left:4px; }
+.compact .tr .tr-text { font-size:13px; }

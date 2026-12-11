@@ -1,6 +1,7 @@
 import { call, mediaSrc, inTauri } from './api.js';
 import { renderSources } from './sources.js';
 import { dictLanguagePicker, langNote, langName } from './langs.js';
+import { renderOverlay, shouldAutoTranslate, renderTranslationSettings, consentText } from './translation.js';
 
 const $view = document.getElementById('view');
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -271,14 +272,15 @@ function player(src, subs, meta, local = {}) {
   const jp = subs.filter((s) => ['ja', 'jpn'].includes(s.lang));
   const other = subs.filter((s) => !['ja', 'jpn'].includes(s.lang));
   $view.innerHTML = `<button id="back">← Retour</button>
-    <video id="v" src="${esc(src)}" controls preload="metadata"></video><div id="subs"></div>
+    <div class="stage"><video id="v" src="${esc(src)}" controls preload="metadata"></video><div id="tr" class="tr" aria-live="polite"></div></div><div id="subs"></div>
     <div class="row" style="margin-top:10px">
       <label>Vitesse <select id="rate">${[0.5,0.75,0.9,1,1.25].map((r) => `<option ${r === 1 ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
       <button id="a">A</button><button id="b">B</button><button id="ab">Boucle A-B : off</button>
       <select id="js"><option value="">Sous-titres JP</option>${jp.map((s, i) => `<option value="${i}">${esc(s.addon_id)} #${i + 1}</option>`).join('')}</select>
       <select id="os"><option value="">2ᵉ langue</option>${other.map((s, i) => `<option value="${i}">${esc(s.lang)} (${esc(s.addon_id)})</option>`).join('')}</select>
       <button id="file">Sous-titres locaux…</button><input id="localsub" type="file" accept=".srt,.vtt,.ass" hidden>
-    </div><div id="dict" class="panel" hidden></div>`;
+      <button id="trt" aria-pressed="false">Traduction : off</button><button id="trs" title="Réglages de la traduction">⚙</button>
+    </div><div id="trset" class="panel" hidden></div><div id="trconsent" class="panel" hidden></div><div id="dict" class="panel" hidden></div>`;
   const v = document.getElementById('v'), box = document.getElementById('subs'), dict = document.getElementById('dict');
   document.getElementById('back').onclick = () => { v.pause(); flush(true); releaseStream(); (meta ? discover : library)(); };
   let cues = [], A = null, B = null, loop = false;
@@ -306,9 +308,61 @@ function player(src, subs, meta, local = {}) {
     flush(false);
     if (loop && v.currentTime >= B) v.currentTime = A;
     const c = cues.find((x) => v.currentTime >= x.start && v.currentTime <= x.end);
-    box.innerHTML = c ? `<div class="jp">${[...c.primary].map((ch, i) => `<span data-i="${i}">${esc(ch)}</span>`).join('')}</div>${c.secondary ? `<div class="sec">${esc(c.secondary)}</div>` : ''}` : '';
+    box.innerHTML = c ? `<div class="jp">${[...c.primary].map((ch, i) => `<span data-i="${i}">${esc(ch)}</span>`).join('')}</div>${c.secondary && !tr.enabled ? `<div class="sec">${esc(c.secondary)}</div>` : ''}` : '';
     box._text = c?.primary ?? '';
+    tr.line = c || null; tr.draw();
   });
+  // ---- sentence translation overlay (a second-language track first; machine translation only after an explicit opt-in)
+  const trBox = document.getElementById('tr');
+  const tr = {
+    enabled: false, line: null, shown: '', results: new Map(), quotaStop: false,
+    prefs: { overlay: false, machine: false, auto: false, target: 'fr', provider: 'MyMemory' },
+    result() { return this.line ? this.results.get(this.line.primary) ?? null : null; },
+    state() { return { enabled: this.enabled, line: this.line, prefs: this.prefs, result: this.result() }; },
+    draw() {
+      const st = this.state();
+      if (shouldAutoTranslate(st) && !this.quotaStop) this.ask();
+      const html = renderOverlay(this.state());
+      if (html !== this.shown) { trBox.innerHTML = html; this.shown = html; }
+    },
+    async ask() {
+      const sentence = this.line?.primary; if (!sentence) return;
+      this.results.set(sentence, { loading: true }); this.draw();
+      try { this.results.set(sentence, { text: (await call('translate_sentence', { text: sentence })).text }); }
+      catch (e) { if (String(e).includes('quota')) this.quotaStop = true; this.results.set(sentence, { error: String(e) }); }
+      this.draw();
+    },
+    async save(p) { this.prefs = { ...this.prefs, ...(await call('translate_prefs_set', p)) }; },
+  };
+  const trSettings = () => {
+    const set = document.getElementById('trset');
+    set.innerHTML = renderTranslationSettings(tr.prefs);
+    document.getElementById('tr-target').onchange = async (ev) => { await tr.save({ target: ev.target.value }); tr.results.clear(); tr.quotaStop = false; tr.shown = ''; tr.draw(); };
+    const auto = document.getElementById('tr-auto'); if (auto) auto.onchange = async (ev) => { await tr.save({ auto: ev.target.checked }); tr.draw(); };
+    const rev = document.getElementById('tr-revoke'); if (rev) rev.onclick = async () => { await tr.save({ machine: false }); tr.results.clear(); trSettings(); tr.shown = ''; tr.draw(); };
+  };
+  const trConsent = () => {
+    const c = document.getElementById('trconsent');
+    c.hidden = false;
+    c.innerHTML = `<strong>Traduction automatique</strong><p>${esc(consentText(tr.prefs.provider))}</p>
+      <label><input type="checkbox" id="trc-auto"> Traduire chaque phrase automatiquement (sinon, un clic par phrase)</label>
+      <div class="row" style="margin-top:8px"><button id="trc-yes">J’accepte</button><button id="trc-no">Non merci</button></div>`;
+    document.getElementById('trc-no').onclick = () => { c.hidden = true; };
+    document.getElementById('trc-yes').onclick = async () => {
+      await tr.save({ machine: true }); if (document.getElementById('trc-auto').checked) await tr.save({ auto: true });
+      c.hidden = true; trSettings(); tr.shown = ''; tr.draw();
+    };
+  };
+  trBox.addEventListener('click', (ev) => {
+    const a = ev.target.closest('[data-tr]'); if (!a) return;
+    if (a.dataset.tr === 'enable') trConsent();
+    else if (a.dataset.tr === 'ask') { tr.quotaStop = false; tr.ask(); }
+  });
+  const trToggle = document.getElementById('trt');
+  const trPaint = () => { trToggle.textContent = `Traduction : ${tr.enabled ? 'on' : 'off'}`; trToggle.setAttribute('aria-pressed', String(tr.enabled)); };
+  trToggle.onclick = async () => { tr.enabled = !tr.enabled; trPaint(); tr.shown = ''; tr.draw(); call('translate_prefs_set', { overlay: tr.enabled }).catch(() => {}); };
+  document.getElementById('trs').onclick = () => { const set = document.getElementById('trset'); set.hidden = !set.hidden; if (!set.hidden) trSettings(); };
+  call('translate_prefs_get').then((p) => { tr.prefs = p; tr.enabled = !!p.overlay; trPaint(); tr.draw(); }).catch(() => {});
   box.addEventListener('click', async (ev) => {
     const s = ev.target.closest('span[data-i]'); if (!s) return;
     v.pause();
@@ -342,7 +396,9 @@ function player(src, subs, meta, local = {}) {
     } catch (e) { dict.hidden = false; dict.textContent = e; }
   });
   const load = async () => {
-    const j = jp[+document.getElementById('js').value], o = other[+document.getElementById('os').value];
+    // the empty option means "none" (`+''` is 0, which would silently pick the first track)
+    const pick = (list, id) => { const v = document.getElementById(id).value; return v === '' ? undefined : list[+v]; };
+    const j = pick(jp, 'js'), o = pick(other, 'os');
     if (!j) { cues = []; return; }
     try { cues = await call('subtitles_load', { url: j.url, secondaryUrl: o ? o.url : null }); } catch (e) { box.textContent = e; }
   };

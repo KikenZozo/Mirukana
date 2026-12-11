@@ -35,6 +35,7 @@ pub mod stats;
 pub mod store;
 pub mod stream_filters;
 pub mod study;
+pub mod translate;
 
 pub use addons::{AddonError, AddonManager, InstalledView};
 pub use anilist::{AniMedia, Catalog, CatalogError, JlptEstimate};

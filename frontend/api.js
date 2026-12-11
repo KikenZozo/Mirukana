@@ -25,6 +25,7 @@ const mock = {
   dictionary_lookup: () => ({ installed: false, entry: null }),
   dict_status: () => ({ installed: null, attribution: 'Données issues de JMdict, © Electronic Dictionary Research and Development Group, licence CC BY-SA 4.0.', manifest_url: '' }),
   dict_langs_get: () => ({ selected: ['eng'], available: ['eng'], max: 5 }),
+  translate_prefs_get: () => ({ overlay: false, target: 'fr', machine: false, auto: false, provider: 'MyMemory', max_bytes: 500 }),
   goals_progress: () => ({ locked: true, goals: [] }),
   flags_list: () => [{ flag_name: 'experimental_compact_player', description: 'Lecteur compact', enabled: false, experimental: true }],
   anime_streams: () => ({ queried: 1, failures: [], partial: false, outcome: {

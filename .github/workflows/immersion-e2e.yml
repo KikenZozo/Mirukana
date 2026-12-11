@@ -71,7 +71,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --features app-tauri/dev-keys -- -D warnings
 
       - name: Frontend rendering test
-        run: node --test frontend/tests/sources.test.mjs frontend/tests/langs.test.mjs
+        run: node --test frontend/tests/sources.test.mjs frontend/tests/langs.test.mjs frontend/tests/translation.test.mjs
 
       - name: Build the app and the test tools
         run: |

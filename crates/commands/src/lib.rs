@@ -20,6 +20,7 @@ use immersion_core::dictionary::{self, Dictionary};
 use immersion_core::flashcards::{Flashcard, Flashcards};
 use immersion_core::goals::{Goal, GoalKind, Goals, Period};
 use immersion_core::idmap::{self, IdMap, Mapping};
+use immersion_core::translate::{self, TranslateError, Translator};
 use immersion_core::library::Library;
 use immersion_core::profiles::{Profiles, DEFAULT_PROFILE_ID};
 use immersion_core::stats::Stats;
@@ -52,6 +53,8 @@ pub struct Config {
     pub anilist_endpoint: Option<String>,
     /// Where AniList ids are translated to the ids addons understand (metadata service, never a source).
     pub id_map_endpoint: String,
+    /// Machine translation service for one sentence (only ever called after the user's explicit opt-in).
+    pub translate_endpoint: String,
     /// Where the project publishes the dictionary asset.
     pub dict_manifest_url: String,
     /// True for builds made with the insecure development keys (the UI shows a banner).
@@ -68,6 +71,7 @@ impl Config {
             license_public_key,
             anilist_endpoint: None,
             id_map_endpoint: idmap::DEFAULT_ENDPOINT.to_string(),
+            translate_endpoint: translate::DEFAULT_ENDPOINT.to_string(),
             dict_manifest_url: dict_install::DEFAULT_MANIFEST_URL.to_string(),
             dev_keys: false,
             env: Arc::new(|_| None),
@@ -87,6 +91,7 @@ pub struct App {
     pub addons: AddonManager,
     pub catalog: Catalog,
     pub idmap: IdMap,
+    pub translator: Translator,
     pub library: Library,
     pub profiles: Profiles,
     pub flashcards: Flashcards,
@@ -128,6 +133,7 @@ impl App {
             addons: AddonManager::new(ctx.clone(), client),
             catalog,
             idmap: IdMap::new(ctx.clone(), http.clone(), &config.id_map_endpoint),
+            translator: Translator::new(ctx.clone(), http.clone(), &config.translate_endpoint),
             library: Library::new(ctx.clone()),
             profiles: Profiles::new(ctx.clone()),
             flashcards: Flashcards::new(ctx.clone()),
@@ -202,6 +208,25 @@ impl App {
             .unwrap_or_else(|| vec![dictionary::FALLBACK_LANG.to_string()])
     }
 
+    async fn pref_or(&self, key: &str, default: &str) -> String {
+        self.profiles.get_pref(self.active_profile().await, key).await.ok().flatten().unwrap_or_else(|| default.to_string())
+    }
+
+    async fn machine_consented(&self) -> bool {
+        self.pref_or("machine_consent", "0").await == "1"
+    }
+
+    async fn translate_prefs(&self) -> Res {
+        self.ok(json!({
+            "overlay": self.pref_or("overlay", "0").await == "1",
+            "target": self.pref_or("translate_target", "fr").await,
+            "machine": self.machine_consented().await,
+            "auto": self.machine_consented().await && self.pref_or("machine_auto", "0").await == "1",
+            "provider": translate::PROVIDER_NAME,
+            "max_bytes": translate::MAX_TEXT_BYTES,
+        }))
+    }
+
     fn ok<T: serde::Serialize>(&self, v: T) -> Res {
         serde_json::to_value(ipc_guard::guarded(v)?).map_err(e)
     }
@@ -250,6 +275,9 @@ impl Args<'_> {
     fn opt_u32(&self, key: &str) -> Option<u32> {
         self.get(key).and_then(|v| v.as_u64()).map(|v| v as u32)
     }
+    fn opt_bool(&self, key: &str) -> Option<bool> {
+        self.get(key).and_then(|v| v.as_bool())
+    }
     fn bool(&self, key: &str) -> bool {
         self.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
     }
@@ -261,6 +289,18 @@ impl Args<'_> {
             None => Ok(None),
             Some(v) => serde_json::from_value(v.clone()).map(Some).map_err(|e| format!("invalid argument `{key}`: {e}")),
         }
+    }
+}
+
+/// What the user reads when a translation fails.
+pub fn friendly_translation(err: &TranslateError) -> String {
+    match err {
+        TranslateError::Empty => "Rien à traduire.".into(),
+        TranslateError::TooLong => "Cette phrase est trop longue pour le service de traduction (500 octets au maximum).".into(),
+        TranslateError::BadTarget(_) => "Langue de traduction non prise en charge.".into(),
+        TranslateError::QuotaExhausted => "Le quota gratuit du service de traduction est épuisé pour aujourd'hui. Utilisez une piste de sous-titres dans une 2ᵉ langue, ou réessayez demain.".into(),
+        TranslateError::Network(_) => "Le service de traduction est injoignable pour le moment.".into(),
+        TranslateError::Service(_) => "Le service de traduction a répondu de façon inexploitable.".into(),
     }
 }
 
@@ -493,6 +533,41 @@ impl App {
                 let langs = dictionary::normalize_langs(&langs)?;
                 self.profiles.set_pref(self.active_profile().await, "dict_langs", &langs.join(",")).await.map_err(e)?;
                 self.ok(json!({ "selected": langs }))
+            }
+            // ---- translation overlay (a basic feature). Machine translation sends the sentence to a third party: it needs the
+            // user's explicit opt-in, recorded per profile, and is refused without it.
+            "translate_prefs_get" => self.translate_prefs().await,
+            "translate_prefs_set" => {
+                let profile = self.active_profile().await;
+                let flag = |b: bool| if b { "1" } else { "0" };
+                if let Some(v) = a.opt_bool("overlay") {
+                    self.profiles.set_pref(profile, "overlay", flag(v)).await.map_err(e)?;
+                }
+                if let Some(t) = a.opt_str("target") {
+                    let t = translate::normalize_target(&t).map_err(|x| friendly_translation(&x))?;
+                    self.profiles.set_pref(profile, "translate_target", &t).await.map_err(e)?;
+                }
+                if let Some(v) = a.opt_bool("machine") {
+                    self.profiles.set_pref(profile, "machine_consent", flag(v)).await.map_err(e)?;
+                    if !v {
+                        self.profiles.set_pref(profile, "machine_auto", "0").await.map_err(e)?;
+                    }
+                }
+                if let Some(v) = a.opt_bool("auto") {
+                    if v && !self.machine_consented().await {
+                        return Err("accept the translation service's conditions first".into());
+                    }
+                    self.profiles.set_pref(profile, "machine_auto", flag(v)).await.map_err(e)?;
+                }
+                self.translate_prefs().await
+            }
+            "translate_sentence" => {
+                if !self.machine_consented().await {
+                    return Err("machine translation is off: turn it on (and accept that the sentence is sent to the service) first".into());
+                }
+                let target = self.pref_or("translate_target", "fr").await;
+                let t = self.translator.translate(&a.str("text")?, &target).await.map_err(|x| friendly_translation(&x))?;
+                self.ok(t)
             }
             "dictionary_lookup" => match self.dictionary().await? {
                 None => Ok(json!({ "installed": false, "entry": null })),

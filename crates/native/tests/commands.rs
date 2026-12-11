@@ -17,9 +17,17 @@ async fn app() -> (immersion_native::AppState, tempfile::TempDir) {
 }
 
 async fn app_with_id_map(endpoint: &str) -> (immersion_native::AppState, tempfile::TempDir) {
+    app_with(endpoint, NO_TRANSLATE).await
+}
+
+/// The translation service is never the real one in a test either.
+const NO_TRANSLATE: &str = "http://127.0.0.1:1";
+
+async fn app_with(id_map: &str, translate: &str) -> (immersion_native::AppState, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let mut config = immersion_commands::Config::new(kp().public_bytes(), "test-install".into());
-    config.id_map_endpoint = endpoint.to_string();
+    config.id_map_endpoint = id_map.to_string();
+    config.translate_endpoint = translate.to_string();
     let state = immersion_native::boot_with(
         dir.path(),
         config,
@@ -278,4 +286,90 @@ async fn the_dictionary_is_shown_in_the_languages_the_user_chose_with_english_as
     assert!(call(&app, "dict_langs_set", json!({ "langs": ["français"] })).await.is_err());
     assert!(call(&app, "dict_langs_set", json!({ "langs": [] })).await.is_err());
     assert_eq!(call(&app, "dict_langs_get", json!({})).await.unwrap()["selected"], json!(["ger"]));
+}
+
+// ---------- sentence translation ----------
+
+async fn translation_server(reply: Value) -> wiremock::MockServer {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/get")).respond_with(ResponseTemplate::new(200).set_body_json(reply)).mount(&server).await;
+    server
+}
+
+#[tokio::test]
+async fn nothing_is_sent_to_the_translation_service_until_the_user_has_accepted_it() {
+    let server = translation_server(json!({ "responseData": { "translatedText": "Il fait beau." }, "responseStatus": 200 })).await;
+    let (app, _d) = app_with(NO_ID_MAP, &server.uri()).await;
+    let prefs = call(&app, "translate_prefs_get", json!({})).await.unwrap();
+    assert_eq!((prefs["overlay"].clone(), prefs["machine"].clone(), prefs["auto"].clone(), prefs["target"].clone()), (json!(false), json!(false), json!(false), json!("fr")));
+
+    let err = call(&app, "translate_sentence", json!({ "text": "今日はいい天気ですね。" })).await.unwrap_err();
+    assert!(err.contains("machine translation is off"), "{err}");
+    assert!(call(&app, "translate_prefs_set", json!({ "auto": true })).await.is_err(), "automatic translation needs the opt-in first");
+    // showing the overlay is not consent
+    call(&app, "translate_prefs_set", json!({ "overlay": true })).await.unwrap();
+    assert!(call(&app, "translate_sentence", json!({ "text": "今日" })).await.is_err());
+    assert_eq!(server.received_requests().await.unwrap().len(), 0, "not one request left the application");
+
+    call(&app, "translate_prefs_set", json!({ "machine": true })).await.unwrap();
+    let t = call(&app, "translate_sentence", json!({ "text": "今日はいい天気ですね。" })).await.unwrap();
+    assert_eq!((t["text"].clone(), t["cached"].clone(), t["target"].clone()), (json!("Il fait beau."), json!(false), json!("fr")));
+    let req = &server.received_requests().await.unwrap()[0];
+    let q: std::collections::HashMap<_, _> = req.url.query_pairs().into_owned().collect();
+    assert_eq!((q["q"].as_str(), q["langpair"].as_str()), ("今日はいい天気ですね。", "ja|fr"));
+    assert_eq!(q.len(), 2, "nothing else is sent: {q:?}");
+
+    // the same sentence is never sent twice
+    assert_eq!(call(&app, "translate_sentence", json!({ "text": " 今日はいい天気ですね。 " })).await.unwrap()["cached"], true);
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+    // withdrawing consent stops it again, and switches the automatic mode off
+    call(&app, "translate_prefs_set", json!({ "auto": true })).await.unwrap();
+    assert_eq!(call(&app, "translate_prefs_get", json!({})).await.unwrap()["auto"], true);
+    let p = call(&app, "translate_prefs_set", json!({ "machine": false })).await.unwrap();
+    assert_eq!((p["machine"].clone(), p["auto"].clone()), (json!(false), json!(false)));
+    assert!(call(&app, "translate_sentence", json!({ "text": "別の文" })).await.is_err());
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn translation_errors_are_plain_and_a_quota_message_is_never_shown_as_a_translation() {
+    let server = translation_server(json!({ "responseData": { "translatedText": "MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS FOR TODAY." }, "responseStatus": 429 })).await;
+    let (app, _d) = app_with(NO_ID_MAP, &server.uri()).await;
+    call(&app, "translate_prefs_set", json!({ "machine": true, "target": "EN" })).await.unwrap();
+    assert_eq!(call(&app, "translate_prefs_get", json!({})).await.unwrap()["target"], "en");
+    let err = call(&app, "translate_sentence", json!({ "text": "今日" })).await.unwrap_err();
+    assert!(err.contains("quota"), "{err}");
+    assert!(!err.contains("MYMEMORY"));
+    // a failure is not stored: the next try asks again
+    call(&app, "translate_sentence", json!({ "text": "今日" })).await.unwrap_err();
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+
+    assert!(call(&app, "translate_prefs_set", json!({ "target": "ja" })).await.is_err(), "Japanese is the source, not a target");
+    assert!(call(&app, "translate_prefs_set", json!({ "target": "francais" })).await.is_err());
+    let long = "あ".repeat(200); // 600 bytes
+    assert!(call(&app, "translate_sentence", json!({ "text": long })).await.unwrap_err().contains("trop longue"));
+    assert!(call(&app, "translate_sentence", json!({ "text": "  " })).await.is_err());
+    assert_eq!(server.received_requests().await.unwrap().len(), 2, "refused locally, nothing sent");
+
+    // the service being down is a message, not a crash
+    let (down, _d2) = app_with(NO_ID_MAP, NO_TRANSLATE).await;
+    call(&down, "translate_prefs_set", json!({ "machine": true })).await.unwrap();
+    assert!(call(&down, "translate_sentence", json!({ "text": "今日" })).await.unwrap_err().contains("injoignable"));
+}
+
+/// Against the real service (needs the network): `cargo test -p immersion-native --test commands -- --ignored live_translation`.
+#[tokio::test]
+#[ignore = "calls the real translation service"]
+async fn live_translation_service_answers_in_the_shape_we_parse() {
+    let (app, _d) = app_with(NO_ID_MAP, immersion_core::translate::DEFAULT_ENDPOINT).await;
+    call(&app, "translate_prefs_set", json!({ "machine": true, "target": "en" })).await.unwrap();
+    let r = call(&app, "translate_sentence", json!({ "text": "猫が好きです。" })).await;
+    println!("LIVE: {r:?}");
+    match r {
+        Ok(t) => assert!(!t["text"].as_str().unwrap().is_empty() && t["text"].as_str().unwrap().to_lowercase().contains("cat"), "{t}"),
+        Err(e) => assert!(e.contains("quota"), "an error other than the quota: {e}"),
+    }
 }

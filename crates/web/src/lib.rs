@@ -41,7 +41,7 @@ fn random_id() -> String {
 /// * `storage` (optional): `{ load(collection) -> Promise<string|null>, save(collection, json) -> Promise }` to persist
 ///   data (OPFS / IndexedDB); without it everything lives in memory;
 /// * `onEvent` (optional): `(event: string, payloadJson: string) => void`;
-/// * `anilistEndpoint`, `idMapEndpoint`, `dictManifestUrl`, `devKeys`, `installId`, `env` (object of development flags): optional.
+/// * `anilistEndpoint`, `idMapEndpoint`, `translateEndpoint`, `dictManifestUrl`, `devKeys`, `installId`, `env` (object of development flags): optional.
 ///
 /// No network request is made here (C1).
 #[wasm_bindgen]
@@ -59,6 +59,9 @@ pub async fn init_core(config: JsValue) -> Result<(), JsValue> {
     }
     if let Some(u) = prop(&config, "idMapEndpoint").and_then(|v| v.as_string()) {
         cfg.id_map_endpoint = u;
+    }
+    if let Some(u) = prop(&config, "translateEndpoint").and_then(|v| v.as_string()) {
+        cfg.translate_endpoint = u;
     }
     cfg.dev_keys = prop(&config, "devKeys").and_then(|v| v.as_bool()).unwrap_or(false);
     if let Some(env) = prop(&config, "env") {

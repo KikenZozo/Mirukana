@@ -50,6 +50,9 @@ pub fn run() {
             if let Some(u) = std::env::var("IMMERSION_ID_MAP_ENDPOINT").ok().filter(|u| !u.is_empty()) {
                 config.id_map_endpoint = u;
             }
+            if let Some(u) = std::env::var("IMMERSION_TRANSLATE_ENDPOINT").ok().filter(|u| !u.is_empty()) {
+                config.translate_endpoint = u;
+            }
             if let Some(u) = std::env::var("IMMERSION_DICT_MANIFEST_URL").ok().filter(|u| !u.is_empty()) {
                 config.dict_manifest_url = u;
             }

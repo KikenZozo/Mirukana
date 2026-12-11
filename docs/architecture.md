@@ -100,6 +100,44 @@ Implémentation : `core::stream_filters::source_view` (champ `engine` de chaque 
   (`tests/addon_chain.rs`). L'analyse des réponses d'addon est testée dans `crates/addon-protocol/tests/hash_sources.rs`.
 * **Non vérifié** par ces tests : la lecture dans les webviews réelles (WebKitGTK, WKWebView, WebView2), et un vrai essaim public.
 
+## Du titre à l'épisode : identifiants, épisodes, seeders
+
+L'utilisateur cherche un titre (AniList), choisit un **épisode** (absent pour un film : `format = MOVIE` ou un seul épisode)
+puis appuie sur « Regarder ». C'est seulement alors que l'application interroge les addons.
+
+* **Identifiants** (`crates/core/src/idmap.rs`) : les addons de la famille Stremio répondent à `kitsu:<id>:<épisode>` ou `tt…`, pas à
+  un identifiant AniList. La correspondance AniList → Kitsu vient du point d'accès public `mappings` de Kitsu (service de métadonnées, pas un
+  addon), n'est demandée qu'au clic sur « Regarder », puis **mémorisée** dans la collection `idmap`. Chaque addon est interrogé **une seule fois**,
+  avec le premier identifiant que son manifeste déclare comprendre (`kitsu:…` d'abord, puis `anilist:…`). Sans correspondance (titre inconnu ou
+  service injoignable), l'identifiant AniList est tout de même envoyé et l'interface l'indique (`id_mapping` : `ok` / `unknown` / `unavailable: …`).
+  Le point d'accès se règle par `IMMERSION_ID_MAP_ENDPOINT` (tests hermétiques, miroirs). *Non vérifié sur le service réel depuis l'environnement de
+  développement (hôte non autorisé) : la forme JSON:API est testée avec des mocks.*
+* **Seeders et taille** : `Stream.seeders` est un indice optionnel du protocole ; à défaut, `stream_filters` lit le nombre dans le titre
+  (`👤 12`, `12 seeders`, `S:12`) et la taille (`1.4 GB`). Le tri par défaut est résolution → seeders → taille ; le tri « seeders » est une option du
+  panneau de filtres (Supporter, comme les autres tris et filtres). Une source à 0 seeder est affichée avec un avertissement, jamais masquée.
+* **Sous-titres** : `anime_subtitles` reçoit le même épisode ; la première piste japonaise est choisie d'office (l'option vide signifie « aucune »).
+
+## Dictionnaire multilingue
+
+L'importeur (`dict_install.rs`) conserve les définitions **par langue** (`{"l":{"eng":[…],"fre":[…]}}` pour chaque sens) ; l'ancien format
+(`{"glosses":[…]}`) reste lisible et vaut anglais. La langue affichée se choisit **à l'usage** (par profil, `dict_langs_get/set`, sélecteur dans le
+panneau du dictionnaire et dans la fenêtre de définition), **sens par sens** : langue choisie, puis anglais, puis n'importe quelle autre. JMdict
+est bien plus complet en anglais : un sens sans définition française garde donc sa définition anglaise, et `DictEntry.langs` dit lesquelles ont servi.
+Le jeu publié doit être construit avec `scripts/build_dictionary_release.py` sur le fichier **multilingue** (`jmdict-all`) ; une installation plus
+ancienne (anglais seul) se voit proposer la mise à jour dès que le manifeste annonce des langues qu'elle n'a pas.
+
+## Traduction de la phrase (overlay)
+
+Un petit calque translucide (activable/désactivable, mémorisé par profil) affiche la traduction de la phrase en cours. Sources, dans l'ordre :
+1. la **piste de sous-titres d'une 2ᵉ langue** choisie dans le lecteur : hors ligne, écrite par une personne, jamais remplacée ;
+2. à défaut, la **traduction automatique** (`crates/core/src/translate.rs`, MyMemory, sans clé) — **uniquement après un accord explicite** qui
+   nomme le service et ce qui lui est envoyé (le texte de la phrase, rien d'autre). Mode manuel (un clic par phrase) ou automatique (case
+   à cocher). Chaque traduction est gardée localement (collection `translations`) : une phrase n'est jamais envoyée deux fois. Le serveur refuse
+   `translate_sentence` sans accord, même si l'interface le demandait. Limites du service : 500 octets par requête et un quota quotidien ; le
+   message de quota que MyMemory renvoie *à la place* de la traduction est détecté et affiché comme une erreur. Point d'accès : `IMMERSION_TRANSLATE_ENDPOINT`.
+
+Le calque est dessiné dans la fenêtre : en plein écran natif de la vidéo (contrôles du navigateur), il n'est pas visible.
+
 ## Portabilité de `core` (préparation du web)
 Objectif : que `core` tourne un jour en WebAssembly. **Rien n'est construit pour le web** (ni `wasm-bindgen`, ni `wasm-pack`, ni UI navigateur) ;
 `core` est **réellement portable** et un garde-fou CI l'empêche de régresser.
@@ -216,7 +254,7 @@ Token `IMS1.<payload>.<sig>` signed Ed25519 **offline**; the app embeds only the
 ```bash
 cargo test --workspace --features app-tauri/dev-keys && cargo clippy --workspace --all-targets --features app-tauri/dev-keys -- -D warnings
 cargo build -p app-tauri --features custom-protocol,dev-keys   # dev only; release builds inject the keys (docs/release.md)
-node --test frontend/tests/sources.test.mjs frontend/tests/langs.test.mjs   # UI rendering tests (sources, dictionary languages)
+node --test frontend/tests/sources.test.mjs frontend/tests/langs.test.mjs frontend/tests/translation.test.mjs   # UI rendering tests (sources, dictionary languages)
 scripts/run_e2e_ci.sh                            # runtime E2E scenario (see docs/runtime-smoke-test.md)
 ```
 A binary built without `--features custom-protocol` does not embed the frontend (blank window).
