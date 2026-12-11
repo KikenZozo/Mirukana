@@ -26,6 +26,7 @@ pub mod flags;
 pub mod flashcards;
 pub mod goals;
 pub mod grammar;
+pub mod idmap;
 pub mod ipc_guard;
 pub mod lexicon;
 pub mod library;

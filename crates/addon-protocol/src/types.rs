@@ -58,6 +58,9 @@ pub struct Stream {
     /// Size of the file in bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
+    /// Number of peers sharing a hash source (protocol v1 extension). When absent the player reads it from the title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seeders: Option<u32>,
     /// Publication date, Unix seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub published: Option<i64>,

@@ -101,6 +101,9 @@ pub async fn boot(data_dir: &Path, license_public_key: [u8; 32], now_unix_secs: 
     if let Some(u) = std::env::var("IMMERSION_DICT_MANIFEST_URL").ok().filter(|u| !u.is_empty()) {
         config.dict_manifest_url = u;
     }
+    if let Some(u) = std::env::var("IMMERSION_ID_MAP_ENDPOINT").ok().filter(|u| !u.is_empty()) {
+        config.id_map_endpoint = u;
+    }
     boot_with(data_dir, config, Arc::new(ReqwestHttp::new()), Arc::new(OffsetClock::starting_at(now_unix_secs)), Arc::new(NoopEventSink)).await
 }
 

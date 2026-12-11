@@ -17,7 +17,7 @@ premier lancement sans requête (bibliothèque vide, aucun addon, Découvrir att
 sous-titres bilingues → clic dictionnaire, mot sauvegardé, analyse grammaticale verrouillée sans licence → licence
 Supporter (`licensectl`) → fonctions avancées débloquées → licence mensuelle expirée → verrouillées, base intacte.
 AniList et le serveur de dictionnaire sont des **mocks locaux** (`scripts/mock_services.py`, variables
-`IMMERSION_ANILIST_ENDPOINT` et `IMMERSION_DICT_MANIFEST_URL`) : le test n'a besoin d'aucun réseau externe.
+`IMMERSION_ANILIST_ENDPOINT`, `IMMERSION_ID_MAP_ENDPOINT` et `IMMERSION_DICT_MANIFEST_URL`) : le test n'a besoin d'aucun réseau externe.
 L'audit C1 : `strace -e connect` — tout `connect` vers une adresse non loopback fait échouer le job.
 
 ## Rendre le check « required » (action manuelle, GitHub → Settings → Branches)

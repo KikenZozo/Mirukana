@@ -23,6 +23,7 @@ pub enum SortKey {
     Quality,
     Size,
     Date,
+    Seeders,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -46,9 +47,68 @@ pub struct StreamMeta {
     pub resolution: Option<u32>,
     pub codec: Option<Codec>,
     pub size: Option<u64>,
+    /// Peers sharing a hash source: the declared `seeders`, else read from the title (`👤 12`, `12 seeders`).
+    pub seeders: Option<u32>,
     pub published: Option<i64>,
     pub sub_langs: Vec<String>,
     pub playable: bool,
+}
+
+/// Number of seeders written in a free-text title: `👤 12`, `Seeders: 12`, `12 seeds`, `S:12`.
+pub fn parse_seeders(text: &str) -> Option<u32> {
+    let lower = text.to_lowercase();
+    let digits_after = |s: &str| -> Option<u32> {
+        let d: String = s.trim_start_matches(|c: char| c.is_whitespace() || c == ':' || c == '=').chars().take_while(|c| c.is_ascii_digit()).collect();
+        d.parse().ok()
+    };
+    for marker in ["👤", "seeders", "seeder", "seeds", "seed", "s:"] {
+        let mut from = 0;
+        while let Some(i) = lower[from..].find(marker) {
+            let at = from + i;
+            let (before, after) = (&lower[..at], &lower[at + marker.len()..]);
+            // `marker` followed by a number (`👤 12`, `seeders: 12`) or preceded by one (`12 seeds`)
+            if marker != "s:" || before.chars().last().is_none_or(|c| !c.is_alphanumeric()) {
+                if let Some(n) = digits_after(after) {
+                    return Some(n);
+                }
+            }
+            if marker != "👤" && marker != "s:" {
+                let b: String = before.trim_end().chars().rev().take_while(|c| c.is_ascii_digit()).collect::<Vec<_>>().into_iter().rev().collect();
+                if let Ok(n) = b.parse() {
+                    return Some(n);
+                }
+            }
+            from = at + marker.len();
+        }
+    }
+    None
+}
+
+/// Size written in a free-text title: `💾 1.4 GB`, `850 MB`, `2.1GiB`.
+pub fn parse_size(text: &str) -> Option<u64> {
+    let t = text.replace(',', ".");
+    let chars: Vec<char> = t.chars().collect();
+    for (i, _) in chars.iter().enumerate() {
+        let rest: String = chars[i..].iter().collect();
+        let num: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+        if num.is_empty() || !num.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        if i > 0 && (chars[i - 1].is_ascii_digit() || chars[i - 1] == '.') {
+            continue;
+        }
+        let unit: String = rest[num.len()..].trim_start().chars().take_while(|c| c.is_ascii_alphabetic()).collect::<String>().to_lowercase();
+        let mult: f64 = match unit.as_str() {
+            "gb" | "gib" | "go" => 1e9,
+            "mb" | "mib" | "mo" => 1e6,
+            "tb" | "tib" | "to" => 1e12,
+            _ => continue,
+        };
+        if let Ok(v) = num.parse::<f64>() {
+            return Some((v * mult) as u64);
+        }
+    }
+    None
 }
 
 fn norm_lang(l: &str) -> String {
@@ -83,10 +143,12 @@ pub fn describe(s: &Stream) -> StreamMeta {
     } else {
         None
     };
+    let raw = format!("{} {}", s.name.as_deref().unwrap_or(""), s.title.as_deref().unwrap_or(""));
     StreamMeta {
         resolution,
         codec,
-        size: s.size,
+        size: s.size.or_else(|| parse_size(&raw)),
+        seeders: s.seeders.or_else(|| parse_seeders(&raw)),
         published: s.published,
         sub_langs: s.sub_langs.iter().map(|l| norm_lang(l)).collect(),
         playable: s.is_playable(),
@@ -115,9 +177,10 @@ pub fn apply(gate: &FeatureGate, streams: Vec<Stream>, requested: &StreamFilter)
         (s, m)
     }).collect();
     pairs.sort_by(|a, b| match filter.sort {
-        SortKey::Quality => b.1.resolution.cmp(&a.1.resolution).then(b.1.size.cmp(&a.1.size)),
+        SortKey::Quality => b.1.resolution.cmp(&a.1.resolution).then(b.1.seeders.cmp(&a.1.seeders)).then(b.1.size.cmp(&a.1.size)),
         SortKey::Size => b.1.size.cmp(&a.1.size),
         SortKey::Date => b.1.published.cmp(&a.1.published),
+        SortKey::Seeders => b.1.seeders.cmp(&a.1.seeders).then(b.1.resolution.cmp(&a.1.resolution)),
     });
 
     let want_lang = filter.sub_lang.as_deref().map(norm_lang);
@@ -176,5 +239,39 @@ pub fn source_view(s: &Stream) -> SourceView {
         playable,
         disabled_reason,
         engine,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seeders_are_read_from_titles() {
+        assert_eq!(parse_seeders("Show - 05 [1080p]\n👤 25 💾 1.4 GB ⚙️ Indexer"), Some(25));
+        assert_eq!(parse_seeders("Seeders: 7"), Some(7));
+        assert_eq!(parse_seeders("12 seeds"), Some(12));
+        assert_eq!(parse_seeders("S:3 L:1"), Some(3));
+        assert_eq!(parse_seeders("Show 1080p HEVC"), None);
+        assert_eq!(parse_seeders("Episodes 1080p"), None, "`s` inside a word is not a marker");
+        assert_eq!(parse_seeders("👤 0"), Some(0));
+    }
+
+    #[test]
+    fn sizes_are_read_from_titles() {
+        assert_eq!(parse_size("👤 25 💾 1.4 GB ⚙️ x"), Some(1_400_000_000));
+        assert_eq!(parse_size("850 MB"), Some(850_000_000));
+        assert_eq!(parse_size("2,1 Go"), Some(2_100_000_000));
+        assert_eq!(parse_size("2.1GiB"), Some(2_100_000_000));
+        assert_eq!(parse_size("Show 05 1080p"), None);
+    }
+
+    #[test]
+    fn the_declared_hint_wins_over_the_title() {
+        let s = Stream { title: Some("👤 25 💾 1.4 GB".into()), seeders: Some(99), size: Some(5), ..Default::default() };
+        let m = describe(&s);
+        assert_eq!((m.seeders, m.size), (Some(99), Some(5)));
+        let m = describe(&Stream { title: Some("👤 25 💾 1.4 GB".into()), ..Default::default() });
+        assert_eq!((m.seeders, m.size), (Some(25), Some(1_400_000_000)));
     }
 }

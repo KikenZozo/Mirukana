@@ -1,6 +1,5 @@
 //! T1: the command layer. Every existing command goes through `App::invoke(command, json) -> json`, unchanged in behaviour.
 
-use immersion_native::boot;
 use licensing::{issue, KeyPair, LicensePayload, Plan};
 use serde_json::{json, Value};
 
@@ -10,9 +9,27 @@ fn kp() -> KeyPair {
     KeyPair::from_secret_bytes([11u8; 32])
 }
 
+/// The id mapping service is never the real one in a test: this address refuses the connection at once.
+const NO_ID_MAP: &str = "http://127.0.0.1:1";
+
 async fn app() -> (immersion_native::AppState, tempfile::TempDir) {
+    app_with_id_map(NO_ID_MAP).await
+}
+
+async fn app_with_id_map(endpoint: &str) -> (immersion_native::AppState, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    (boot(dir.path(), kp().public_bytes(), NOW).await.unwrap(), dir)
+    let mut config = immersion_commands::Config::new(kp().public_bytes(), "test-install".into());
+    config.id_map_endpoint = endpoint.to_string();
+    let state = immersion_native::boot_with(
+        dir.path(),
+        config,
+        std::sync::Arc::new(immersion_platform::ReqwestHttp::new()),
+        std::sync::Arc::new(immersion_native::OffsetClock::starting_at(NOW)),
+        std::sync::Arc::new(immersion_platform::NoopEventSink),
+    )
+    .await
+    .unwrap();
+    (state, dir)
 }
 
 async fn call(app: &immersion_native::AppState, cmd: &str, args: Value) -> Result<Value, String> {
@@ -119,4 +136,113 @@ fn the_command_layer_has_no_tauri_sqlite_or_http_client_dependency() {
     for forbidden in ["tauri", "rusqlite", "reqwest", "tokio", "walkdir"] {
         assert!(!deps.contains(forbidden), "immersion-commands must not depend on `{forbidden}`");
     }
+}
+
+// ---------- AniList -> addon identifiers, episodes ----------
+
+fn regex_escape(s: &str) -> String {
+    s.chars().flat_map(|c| if c.is_ascii_alphanumeric() || matches!(c, '/' | ':' | '-' | '_') { vec![c] } else { vec!['\\', c] }).collect()
+}
+
+async fn addon_server(id: &str, id_prefixes: Option<Vec<&str>>, stream_path: &str, name: &str, hash_digit: char) -> wiremock::MockServer {
+    use wiremock::matchers::{method, path, path_regex};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    // the client may or may not percent-encode the ':' of an identifier
+    let stream_re = format!("^{}$", regex_escape(stream_path).replace(':', "(?::|%3[Aa])"));
+    let mut manifest = json!({ "id": id, "version": "1.0.0", "name": id, "types": ["anime"], "resources": ["stream", "subtitles"] });
+    if let Some(p) = id_prefixes {
+        manifest["idPrefixes"] = json!(p);
+    }
+    Mock::given(method("GET")).and(path("/manifest.json")).respond_with(ResponseTemplate::new(200).set_body_json(manifest)).mount(&server).await;
+    Mock::given(method("GET")).and(path_regex(stream_re))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "streams": [{ "name": name, "title": "Show - 03\n👤 42 💾 1.4 GB", "infoHash": hash_digit.to_string().repeat(40), "fileIdx": 0 }] })))
+        .mount(&server).await;
+    server
+}
+
+async fn mapping_server(kitsu: Option<&str>) -> wiremock::MockServer {
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    let data = match kitsu {
+        Some(k) => json!([{ "id": "1", "type": "mappings", "relationships": { "item": { "data": { "type": "anime", "id": k } } } }]),
+        None => json!([]),
+    };
+    Mock::given(method("GET")).and(path("/mappings"))
+        .and(query_param("filter[externalSite]", "anilist/anime")).and(query_param("filter[externalId]", "7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": data }))).mount(&server).await;
+    server
+}
+
+#[tokio::test]
+async fn each_addon_is_asked_with_the_identifier_it_understands_for_the_chosen_episode() {
+    let ids = mapping_server(Some("7442")).await;
+    let kitsu_addon = addon_server("com.example.kitsu", Some(vec!["kitsu"]), "/stream/anime/kitsu:7442:3.json", "kitsu-source", '1').await;
+    let anilist_addon = addon_server("com.example.anilist", Some(vec!["anilist"]), "/stream/anime/anilist:7:3.json", "anilist-source", '2').await;
+    // no declared prefix: it handles both identifiers, and must be asked once, with the preferred one
+    let any_addon = addon_server("com.example.any", None, "/stream/anime/kitsu:7442:3.json", "any-source", '3').await;
+
+    let (app, _d) = app_with_id_map(&ids.uri()).await;
+    for a in [&kitsu_addon, &anilist_addon, &any_addon] {
+        call(&app, "install_addon", json!({ "url": a.uri() })).await.unwrap();
+    }
+    let r = call(&app, "anime_streams", json!({ "anilistId": 7, "episode": 3 })).await.unwrap();
+    assert_eq!(r["ids"], json!(["kitsu:7442:3", "anilist:7:3"]));
+    assert_eq!(r["id_mapping"], "ok");
+    assert_eq!(r["queried"], 3);
+    let names: Vec<String> = r["outcome"]["all"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_string()).collect();
+    assert_eq!(names.len(), 3, "{names:?}");
+
+    // each addon answered for its own identifier and none was asked twice
+    for (server, expected) in [(&kitsu_addon, 1), (&anilist_addon, 1), (&any_addon, 1)] {
+        let streams = server.received_requests().await.unwrap().iter().filter(|q| q.url.path().starts_with("/stream/")).count();
+        assert_eq!(streams, expected, "{} was asked {streams} time(s)", server.uri());
+    }
+    assert!(any_addon.received_requests().await.unwrap().iter().any(|q| q.url.path().replace("%3A", ":").replace("%3a", ":") == "/stream/anime/kitsu:7442:3.json"));
+
+    // seeders and size are read from the title for the UI
+    let meta = &r["outcome"]["meta"][0];
+    assert_eq!(meta["seeders"], 42);
+    assert_eq!(meta["size"], 1_400_000_000u64);
+
+    // the mapping is stored: the second request does not reach the mapping service again
+    call(&app, "anime_streams", json!({ "anilistId": 7, "episode": 4 })).await.unwrap();
+    assert_eq!(ids.received_requests().await.unwrap().len(), 1, "mapping looked up once, then served from the local store");
+}
+
+#[tokio::test]
+async fn without_a_mapping_the_anilist_identifier_is_still_tried_and_the_ui_is_told() {
+    let anilist_addon = addon_server("com.example.anilist", Some(vec!["anilist"]), "/stream/anime/anilist:7:1.json", "anilist-source", '2').await;
+    let kitsu_addon = addon_server("com.example.kitsu", Some(vec!["kitsu"]), "/stream/anime/kitsu:7442:1.json", "kitsu-source", '1').await;
+
+    // 1. the service has no counterpart for this title
+    let none = mapping_server(None).await;
+    let (app, _d) = app_with_id_map(&none.uri()).await;
+    for a in [&anilist_addon, &kitsu_addon] {
+        call(&app, "install_addon", json!({ "url": a.uri() })).await.unwrap();
+    }
+    let r = call(&app, "anime_streams", json!({ "anilistId": 7, "episode": 1 })).await.unwrap();
+    assert_eq!((r["id_mapping"].as_str().unwrap(), r["ids"].clone()), ("unknown", json!(["anilist:7:1"])));
+    assert_eq!(r["queried"], 1, "the Kitsu addon cannot be asked without a Kitsu id");
+    assert_eq!(r["outcome"]["all"].as_array().unwrap().len(), 1);
+
+    // 2. the service is down: the request still works, and says why the mapping is missing
+    let (app2, _d2) = app_with_id_map(NO_ID_MAP).await;
+    call(&app2, "install_addon", json!({ "url": anilist_addon.uri() })).await.unwrap();
+    let r = call(&app2, "anime_streams", json!({ "anilistId": 7, "episode": 1 })).await.unwrap();
+    assert!(r["id_mapping"].as_str().unwrap().starts_with("unavailable"), "{r}");
+    assert_eq!(r["outcome"]["all"].as_array().unwrap().len(), 1);
+    assert!(call(&app2, "anime_streams", json!({ "anilistId": -1 })).await.is_err(), "a bad id is an error, not a request");
+}
+
+#[tokio::test]
+async fn a_film_is_asked_without_an_episode_number() {
+    let ids = mapping_server(Some("7442")).await;
+    let a = addon_server("com.example.kitsu", Some(vec!["kitsu"]), "/stream/anime/kitsu:7442.json", "film-source", '4').await;
+    let (app, _d) = app_with_id_map(&ids.uri()).await;
+    call(&app, "install_addon", json!({ "url": a.uri() })).await.unwrap();
+    let r = call(&app, "anime_streams", json!({ "anilistId": 7 })).await.unwrap();
+    assert_eq!(r["ids"], json!(["kitsu:7442", "anilist:7"]));
+    assert_eq!(r["outcome"]["all"].as_array().unwrap().len(), 1);
 }

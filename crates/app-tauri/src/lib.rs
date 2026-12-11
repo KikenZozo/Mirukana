@@ -47,6 +47,9 @@ pub fn run() {
             config.dev_keys = env!("IMMERSION_KEYS_DEV") == "1";
             config.env = Arc::new(|k| std::env::var(k).ok());
             config.anilist_endpoint = std::env::var("IMMERSION_ANILIST_ENDPOINT").ok().filter(|u| !u.is_empty());
+            if let Some(u) = std::env::var("IMMERSION_ID_MAP_ENDPOINT").ok().filter(|u| !u.is_empty()) {
+                config.id_map_endpoint = u;
+            }
             if let Some(u) = std::env::var("IMMERSION_DICT_MANIFEST_URL").ok().filter(|u| !u.is_empty()) {
                 config.dict_manifest_url = u;
             }

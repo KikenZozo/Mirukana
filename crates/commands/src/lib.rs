@@ -19,6 +19,7 @@ use immersion_core::dict_install::{self, DictError};
 use immersion_core::dictionary::Dictionary;
 use immersion_core::flashcards::{Flashcard, Flashcards};
 use immersion_core::goals::{Goal, GoalKind, Goals, Period};
+use immersion_core::idmap::{self, IdMap, Mapping};
 use immersion_core::library::Library;
 use immersion_core::profiles::{Profiles, DEFAULT_PROFILE_ID};
 use immersion_core::stats::Stats;
@@ -49,6 +50,8 @@ pub struct Config {
     pub license_public_key: [u8; 32],
     /// Development / tests: points the AniList catalogue to a mock.
     pub anilist_endpoint: Option<String>,
+    /// Where AniList ids are translated to the ids addons understand (metadata service, never a source).
+    pub id_map_endpoint: String,
     /// Where the project publishes the dictionary asset.
     pub dict_manifest_url: String,
     /// True for builds made with the insecure development keys (the UI shows a banner).
@@ -64,6 +67,7 @@ impl Config {
         Self {
             license_public_key,
             anilist_endpoint: None,
+            id_map_endpoint: idmap::DEFAULT_ENDPOINT.to_string(),
             dict_manifest_url: dict_install::DEFAULT_MANIFEST_URL.to_string(),
             dev_keys: false,
             env: Arc::new(|_| None),
@@ -82,6 +86,7 @@ pub struct App {
     pub events: Arc<dyn EventSink>,
     pub addons: AddonManager,
     pub catalog: Catalog,
+    pub idmap: IdMap,
     pub library: Library,
     pub profiles: Profiles,
     pub flashcards: Flashcards,
@@ -122,6 +127,7 @@ impl App {
         Ok(App {
             addons: AddonManager::new(ctx.clone(), client),
             catalog,
+            idmap: IdMap::new(ctx.clone(), http.clone(), &config.id_map_endpoint),
             library: Library::new(ctx.clone()),
             profiles: Profiles::new(ctx.clone()),
             flashcards: Flashcards::new(ctx.clone()),
@@ -303,11 +309,15 @@ impl App {
             "anime_streams" => {
                 let id = a.i64("anilistId")?;
                 let filter: StreamFilter = a.opt_de("filter")?.unwrap_or_default();
-                let agg = self.addons.streams("anime", &format!("anilist:{id}")).await.map_err(e)?;
+                let (ids, id_mapping) = self.anime_ids(id, a.opt_u32("episode")).await?;
+                let agg = self.addons.streams_multi("anime", &ids).await.map_err(e)?;
                 let out = apply(&self.gate(), agg.items.clone(), &filter);
-                self.ok(json!({ "outcome": out, "failures": agg.failures, "queried": agg.queried, "partial": agg.partial() }))
+                self.ok(json!({ "outcome": out, "failures": agg.failures, "queried": agg.queried, "partial": agg.partial(), "ids": ids, "id_mapping": id_mapping }))
             }
-            "anime_subtitles" => self.ok(self.addons.subtitles("anime", &format!("anilist:{}", a.i64("anilistId")?)).await.map_err(e)?),
+            "anime_subtitles" => {
+                let (ids, _) = self.anime_ids(a.i64("anilistId")?, a.opt_u32("episode")).await?;
+                self.ok(self.addons.subtitles_multi("anime", &ids).await.map_err(e)?)
+            }
 
             // ---- subtitles
             "subtitles_load" => {
@@ -497,6 +507,18 @@ impl App {
         let gate = self.gate();
         self.ok(json!({ "status": self.cloud.status(&gate), "config": self.cloud.config().await.map_err(e)?,
                         "locked": !gate.is_enabled(Feature::CloudSync) }))
+    }
+
+    /// The identifiers to ask addons about for an AniList title (see [`idmap`]) and how the mapping went:
+    /// `"ok"`, `"unknown"` (no counterpart) or `"unavailable: <why>"`. A failed mapping never fails the request.
+    async fn anime_ids(&self, anilist_id: i64, episode: Option<u32>) -> Result<(Vec<String>, String), String> {
+        let anilist_id = u32::try_from(anilist_id).map_err(|_| "invalid anilistId".to_string())?;
+        let (kitsu, status) = match self.idmap.kitsu_id(anilist_id).await {
+            Mapping::Kitsu(k) => (Some(k), "ok".to_string()),
+            Mapping::Unknown => (None, "unknown".to_string()),
+            Mapping::Unavailable(why) => (None, format!("unavailable: {why}")),
+        };
+        Ok((idmap::addon_ids(anilist_id, kitsu.as_deref(), episode), status))
     }
 
     /// Downloads a subtitle file **from the URL an addon gave us**.

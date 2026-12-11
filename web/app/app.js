@@ -34,7 +34,7 @@ async function guarded(fn) { clearError(); try { return await fn(); } catch (e) 
 function overrides() {
   if (!cfg.allowOverrides) return {};
   const p = new URLSearchParams(location.search);
-  return { anilistEndpoint: p.get('anilist') || undefined, dictManifestUrl: p.get('dict') || undefined };
+  return { anilistEndpoint: p.get('anilist') || undefined, dictManifestUrl: p.get('dict') || undefined, idMapEndpoint: p.get('idmap') || undefined };
 }
 ready = (async () => {
   await init();
@@ -45,6 +45,7 @@ ready = (async () => {
     dictionaryStorage: opfsAdapter('immersion-dictionary'), // the dictionary: written once at installation
     anilistEndpoint: o.anilistEndpoint || cfg.anilistEndpoint,
     dictManifestUrl: o.dictManifestUrl || cfg.dictManifestUrl,
+    idMapEndpoint: o.idMapEndpoint || cfg.idMapEndpoint,
     devKeys: !!cfg.devKeys,
   });
 })();
