@@ -867,9 +867,6 @@ impl StreamState {
                 });
             }
             child.label(RichText::new(meta_line(anime)).size(14.0).color(Color32::from_gray(205)));
-            if !anime.title_native.is_empty() {
-                child.label(RichText::new(&anime.title_native).size(17.0).color(Color32::from_gray(190)));
-            }
             child.label(RichText::new(anime.display_title()).size(42.0).strong().color(Color32::WHITE));
 
             // episodes

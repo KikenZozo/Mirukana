@@ -69,6 +69,8 @@ pub struct UserSettings {
     pub pause_on_word_hover: bool,
     pub auto_pause_line_end: bool,
     pub show_translation: bool,
+    /// The translation line stays dim until hovered (spoiler-free reading); off = always readable.
+    pub translation_hover_only: bool,
     /// mpv paints the subtitle file exactly as authored (ASS styles); Mirukana only makes the words clickable.
     pub official_subs: bool,
     pub sub_lang: crate::sublang::SubLang,
@@ -94,11 +96,12 @@ impl Default for UserSettings {
             pause_on_word_hover: true,
             auto_pause_line_end: false,
             show_translation: true,
+            translation_hover_only: false,
             official_subs: true,
             sub_lang: crate::sublang::SubLang::Japanese,
             sub_offsets: HashMap::new(),
             synced_subs: HashMap::new(),
-            dict_language: DictLanguage::English,
+            dict_language: DictLanguage::French,
             whisper_model: WhisperModelChoice::Small,
             jimaku_api_key: String::new(),
             watch_history: HashMap::new(),

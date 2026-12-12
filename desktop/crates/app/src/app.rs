@@ -91,6 +91,14 @@ struct ClassicSub {
     embedded_text: String,
 }
 
+/// The translation line under the Japanese subtitle: the release's own track in the chosen language when it has
+/// one (read through mpv's secondary subtitle slot), machine translation otherwise.
+#[derive(Default)]
+struct TransTrack {
+    resolved_for: Option<(String, &'static str)>,
+    embedded: Option<i64>,
+}
+
 /// State of a sentence translation (hidden strip that is revealed on hover).
 #[derive(Clone)]
 enum TransState {
@@ -140,6 +148,8 @@ pub struct MirukanaApp {
     line_cache: HashMap<String, CachedLine>,
     translations: HashMap<String, TransState>,
     classic: ClassicSub,
+    /// Where the translation line shown under the Japanese subtitle comes from.
+    trans_track: TransTrack,
     refsync: RefSync,
     last_secondary: (String, Option<f64>, Option<f64>),
     sub_source: String,
@@ -282,6 +292,7 @@ impl MirukanaApp {
             line_cache: HashMap::new(),
             translations: HashMap::new(),
             classic: ClassicSub::default(),
+            trans_track: TransTrack::default(),
             refsync: RefSync::default(),
             last_secondary: (String::new(), None, None),
             sub_source: String::new(),
@@ -584,6 +595,7 @@ impl MirukanaApp {
                 self.live_embedded_primary.clear();
                 self.pending_auto_sub = None;
                 self.classic = ClassicSub::default();
+                self.trans_track = TransTrack::default();
                 self.quick_sync_done_for = None;
                 self.sync_original_offset = None;
                 self.sync_confirm = None;
@@ -993,7 +1005,9 @@ impl MirukanaApp {
                 if let Some(mpv) = &self.mpv {
                     mpv.set_secondary_sub_track(None);
                 }
+                self.trans_track = TransTrack::default();
             }
+            self.update_translation_track();
             return;
         }
         let Some(key) = self.current_media_key.clone() else { return };
@@ -1061,6 +1075,49 @@ impl MirukanaApp {
                 self.request_translation_to(ctx, &t, code);
             }
         }
+    }
+
+    /// Japanese mode: looks for a text track of the release in the translation language (French by default) and
+    /// routes it to mpv's secondary slot; without one the translation line is machine-translated.
+    fn update_translation_track(&mut self) {
+        if !self.settings.show_translation || !self.auto_selected_sub_for_current_video || self.sync_requested {
+            return;
+        }
+        let Some(key) = self.current_media_key.clone() else { return };
+        let code = self.translation_lang();
+        if self.trans_track.resolved_for.as_ref() == Some(&(key.clone(), code)) {
+            return;
+        }
+        let lang = SubLang::ALL.iter().copied().find(|l| l.translate_code() == code).unwrap_or(SubLang::English);
+        let embedded = self
+            .tracks
+            .iter()
+            .find(|t| t.track_type == "sub" && lang.matches_track(t) && !t.is_bitmap_sub() && !t.is_signs_only())
+            .map(|t| t.id);
+        if let Some(mpv) = &self.mpv {
+            mpv.set_secondary_sub_track(embedded);
+        }
+        self.trans_track = TransTrack { resolved_for: Some((key, code)), embedded };
+        let how = if embedded.is_some() { "track of the video" } else { "automatic translation" };
+        self.show_toast(format!("Translation line: {} ({how})", lang.label().split(" (").next().unwrap_or("")));
+    }
+
+    /// What to show on the translation line for the Japanese line `text` (shown at the playhead).
+    fn translation_view(&mut self, ctx: &egui::Context, text: &str) -> Option<TransState> {
+        if self.trans_track.embedded.is_some() {
+            let t = self.classic.embedded_text.replace("\\N", "\n");
+            let t = t.trim();
+            return (!t.is_empty()).then(|| TransState::Ready(t.to_string()));
+        }
+        let now = self.current_time();
+        self.request_translation(ctx, text);
+        if let Some(next) = self.jp_track.next_index_at(now)
+            && let Some(cue) = self.jp_track.cues.get(next)
+        {
+            let next_text = cue.text.clone();
+            self.request_translation(ctx, &next_text);
+        }
+        self.translations.get(&self.translation_key(text)).cloned()
     }
 
     /// The classic subtitle line to show right now.
@@ -1953,8 +2010,17 @@ impl MirukanaApp {
                         settings_dirty = true;
                     }
                     if ui
-                        .checkbox(&mut self.settings.show_translation, "Sentence translation (hover to reveal)")
+                        .checkbox(&mut self.settings.show_translation, "Translation line under the subtitle")
                         .changed()
+                    {
+                        settings_dirty = true;
+                        self.trans_track = TransTrack::default();
+                        if !self.settings.show_translation && let Some(mpv) = &self.mpv {
+                            mpv.set_secondary_sub_track(None);
+                        }
+                    }
+                    if self.settings.show_translation
+                        && ui.checkbox(&mut self.settings.translation_hover_only, "Hide it until I hover it").changed()
                     {
                         settings_dirty = true;
                     }
@@ -1982,6 +2048,7 @@ impl MirukanaApp {
                                 for lang in DictLanguage::ALL {
                                     if ui.selectable_label(self.settings.dict_language == lang, lang.label()).clicked() {
                                         self.settings.dict_language = lang;
+                                        self.trans_track = TransTrack::default();
                                         settings_dirty = true;
                                     }
                                 }
@@ -2846,14 +2913,7 @@ impl MirukanaApp {
         let mut trans_view: Option<TransState> = None;
         if self.settings.show_translation {
             let ctx = ui.ctx().clone();
-            self.request_translation(&ctx, &primary_text);
-            if let Some(next) = self.jp_track.next_index_at(now)
-                && let Some(cue) = self.jp_track.cues.get(next)
-            {
-                let next_text = cue.text.clone();
-                self.request_translation(&ctx, &next_text);
-            }
-            trans_view = self.translations.get(&self.translation_key(&primary_text)).cloned();
+            trans_view = self.translation_view(&ctx, &primary_text);
         }
         let mut hovered_translation = false;
         let mut retry_translation = false;
@@ -2987,7 +3047,7 @@ impl MirukanaApp {
 
                     if let Some(view) = &trans_view {
                         ui.add_space(6.0 * font_scale);
-                        let (hov, retry) = translation_strip(ui, view, max_w, font_scale);
+                        let (hov, retry) = translation_strip(ui, view, max_w, font_scale, self.settings.translation_hover_only);
                         hovered_translation = hov;
                         retry_translation = retry;
                     }
@@ -3129,14 +3189,7 @@ impl MirukanaApp {
         let mut hovered_translation = false;
         if self.settings.show_translation {
             let ctx = ui.ctx().clone();
-            self.request_translation(&ctx, &text);
-            if let Some(next) = self.jp_track.next_index_at(now)
-                && let Some(cue) = self.jp_track.cues.get(next)
-            {
-                let next_text = cue.text.clone();
-                self.request_translation(&ctx, &next_text);
-            }
-            if let Some(view) = self.translations.get(&self.translation_key(&text)).cloned() {
+            if let Some(view) = self.translation_view(&ctx, &text) {
                 let b = ink.bounds();
                 let below = b.y1 < 0.9;
                 let (anchor, pivot) = if below {
@@ -3152,7 +3205,7 @@ impl MirukanaApp {
                     .pivot(pivot)
                     .fixed_pos(anchor)
                     .show(ui.ctx(), |ui| {
-                        let (hov, r) = translation_strip(ui, &view, max_w, 1.0);
+                        let (hov, r) = translation_strip(ui, &view, max_w, 1.0, self.settings.translation_hover_only);
                         hovered_translation = hov;
                         retry = r;
                     });
@@ -4282,7 +4335,7 @@ impl eframe::App for MirukanaApp {
 
 /// The hidden translation strip under the Japanese subtitle: a dim pill that reveals the
 /// full-sentence translation while the pointer is over it. Returns (hovered, retry requested).
-fn translation_strip(ui: &mut Ui, view: &TransState, max_w: f32, scale: f32) -> (bool, bool) {
+fn translation_strip(ui: &mut Ui, view: &TransState, max_w: f32, scale: f32, hover_only: bool) -> (bool, bool) {
     let font = FontId::proportional(19.0 * scale.min(1.35));
     let (text, ready) = match view {
         TransState::Ready(t) => (t.clone(), true),
@@ -4294,7 +4347,7 @@ fn translation_strip(ui: &mut Ui, view: &TransState, max_w: f32, scale: f32) -> 
     let sense = if matches!(view, TransState::Failed(_)) { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     let resp = if let TransState::Failed(e) = view { resp.on_hover_text(e.clone()) } else { resp };
-    let revealed = ready && resp.hovered();
+    let revealed = ready && (!hover_only || resp.hovered());
     let painter = ui.painter();
     painter.rect_filled(
         rect,
@@ -4605,11 +4658,11 @@ mod translation_visual {
             ui.painter().rect_filled(ui.max_rect(), 0.0, Color32::from_rgb(60, 90, 70));
             ui.vertical_centered(|ui| {
                 ui.add_space(8.0);
-                translation_strip(ui, &TransState::Ready("I'm so hungry I could eat a whole horse right now.".into()), 800.0, 1.0);
+                translation_strip(ui, &TransState::Ready("I'm so hungry I could eat a whole horse right now.".into()), 800.0, 1.0, true);
                 ui.add_space(8.0);
-                translation_strip(ui, &TransState::Pending, 800.0, 1.0);
+                translation_strip(ui, &TransState::Pending, 800.0, 1.0, true);
                 ui.add_space(8.0);
-                translation_strip(ui, &TransState::Failed("offline".into()), 800.0, 1.0);
+                translation_strip(ui, &TransState::Failed("offline".into()), 800.0, 1.0, true);
             });
         });
         h.step();

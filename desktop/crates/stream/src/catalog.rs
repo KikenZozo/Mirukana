@@ -24,14 +24,24 @@ pub struct CatalogAnime {
 }
 
 impl CatalogAnime {
+    /// The title shown everywhere: French when AniList lists one among the synonyms, else English, else the romanised
+    /// title. The Japanese title is only a last resort (an entry with no Latin title at all).
     pub fn display_title(&self) -> &str {
-        if !self.title_romaji.is_empty() {
-            &self.title_romaji
+        if let Some(fr) = self.french_title() {
+            fr
         } else if !self.title_english.is_empty() {
             &self.title_english
+        } else if !self.title_romaji.is_empty() {
+            &self.title_romaji
         } else {
             &self.title_native
         }
+    }
+
+    /// AniList has no French field: a French title, when it exists, is one of the synonyms. Only a synonym that
+    /// clearly is French is taken (see [`looks_french`]), so a wrong guess falls back to the English title.
+    pub fn french_title(&self) -> Option<&str> {
+        self.synonyms.iter().map(String::as_str).find(|t| looks_french(t))
     }
 
     /// Number of episodes that can be watched right now.
@@ -162,4 +172,68 @@ pub fn home_rows() -> Result<Vec<(String, Vec<CatalogAnime>)>> {
         }
     }
     Ok(out)
+}
+
+/// Latin-script text that is clearly French: a French accent, or a word that exists in French and not in
+/// English/Spanish/Portuguese/Italian (`les`, `des`, `une`, `dans`…). Conservative on purpose.
+pub fn looks_french(t: &str) -> bool {
+    let t = t.trim();
+    if t.is_empty() || t.chars().any(|c| (c as u32) > 0x24F && !c.is_whitespace() && !"’“”«»–—…".contains(c)) {
+        return false; // kana, kanji, cyrillic…
+    }
+    if t.chars().any(|c| "ñ¿¡ãõ".contains(c)) {
+        return false; // Spanish / Portuguese
+    }
+    if t.chars().any(|c| "àâçéèêëîïôœùûü".contains(c.to_lowercase().next().unwrap_or(c))) {
+        return true;
+    }
+    const WORDS: [&str; 14] = ["les", "des", "une", "dans", "pour", "avec", "sur", "aux", "du", "et", "qui", "mon", "ma", "mes"];
+    t.split(|c: char| !c.is_alphabetic() && c != '\'').any(|w| WORDS.contains(&w.to_lowercase().as_str()))
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    fn anime(en: &str, ro: &str, nat: &str, syn: &[&str]) -> CatalogAnime {
+        CatalogAnime {
+            id: 1,
+            title_romaji: ro.into(),
+            title_native: nat.into(),
+            title_english: en.into(),
+            cover_url: String::new(),
+            episodes: None,
+            next_airing_episode: None,
+            average_score: None,
+            year: None,
+            description: String::new(),
+            synonyms: syn.iter().map(|s| s.to_string()).collect(),
+            banner_url: String::new(),
+            genres: vec![],
+        }
+    }
+
+    #[test]
+    fn english_then_romaji_never_japanese_when_a_latin_title_exists() {
+        assert_eq!(anime("Attack on Titan", "Shingeki no Kyojin", "進撃の巨人", &[]).display_title(), "Attack on Titan");
+        assert_eq!(anime("", "Shingeki no Kyojin", "進撃の巨人", &[]).display_title(), "Shingeki no Kyojin");
+        assert_eq!(anime("", "", "進撃の巨人", &[]).display_title(), "進撃の巨人");
+    }
+
+    #[test]
+    fn a_french_synonym_wins() {
+        let a = anime("Attack on Titan", "Shingeki no Kyojin", "進撃の巨人", &["AoT", "L'Attaque des Titans", "Ataque a los Titanes"]);
+        assert_eq!(a.display_title(), "L'Attaque des Titans");
+        let b = anime("Demon Slayer", "Kimetsu no Yaiba", "鬼滅の刃", &["Les Rôdeurs de la nuit"]);
+        assert_eq!(b.display_title(), "Les Rôdeurs de la nuit");
+    }
+
+    #[test]
+    fn other_languages_and_abbreviations_are_not_french() {
+        for t in ["SNK", "Ataque a los Titanes", "O Ataque dos Titãs", "進撃の巨人", "Shingeki no Kyojin", "Атака титанов", "The Rising of the Shield Hero"] {
+            assert!(!looks_french(t), "{t}");
+        }
+        assert!(looks_french("Princesse Mononoké"));
+        assert!(looks_french("Les Chevaliers du Zodiaque"));
+    }
 }

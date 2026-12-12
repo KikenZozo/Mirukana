@@ -370,7 +370,7 @@ unsafe fn configure_subtitle_options(vtable: &MpvVTable, mpv_handle: *mut c_void
             "jpn,ja,ja-JP,jp,fre,fr,fra,fr-FR,eng,en,en-US",
         );
         set_opt(vtable, mpv_handle, "sub-visibility", "yes");
-        set_opt(vtable, mpv_handle, "secondary-sub-visibility", "yes");
+        set_opt(vtable, mpv_handle, "secondary-sub-visibility", "no");
         // Masquer le texte dessiné par libass/mpv sans couper le décodeur `sub-text` :
         set_opt(vtable, mpv_handle, "sub-ass-override", "strip");
         set_opt(vtable, mpv_handle, "sub-scale", "0.001");
