@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use immersion_mpv::{Mpv, Options};
-use mirukana_sub_probe::SubProbe;
+use mirukana_sub_probe::{BlackSource, SubProbe};
 
 fn here(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join(name)
@@ -47,6 +47,15 @@ fn diff_bbox(a: &[u8], b: &[u8], w: usize, h: usize) -> Option<(f32, f32, f32, f
 
 #[test]
 fn the_probe_finds_the_same_text_area_as_a_real_render_over_the_video() {
+    ground_truth(BlackSource::Lavfi);
+}
+
+#[test]
+fn the_y4m_fallback_gives_the_same_area() {
+    ground_truth(BlackSource::Y4m);
+}
+
+fn ground_truth(black: BlackSource) {
     if Mpv::available().is_err() {
         eprintln!("SKIPPED: no libmpv");
         return;
@@ -90,7 +99,7 @@ fn the_probe_finds_the_same_text_area_as_a_real_render_over_the_video() {
     let without = grab(&mpv);
     let truth = diff_bbox(&with, &without, 640, 360).expect("the real render shows text");
 
-    let probe = SubProbe::start(16.0 / 9.0, (320, 180), 640).unwrap();
+    let probe = SubProbe::start_with(16.0 / 9.0, (320, 180), 640, black).unwrap();
     probe.load(&here("ep01.ja.ass")).unwrap();
     let ink = probe.measure(1.5, "今日はいい天気ですね。").unwrap().expect("the probe sees the line").bounds();
     let tol = 0.02;

@@ -77,11 +77,21 @@ struct Shot {
 }
 
 /// The hidden libmpv instance.
+/// Where the probe's black picture comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlackSource {
+    /// mpv's `lavfi` input (needs `libavdevice` in libmpv).
+    Lavfi,
+    /// A two-frame black Y4M video written to the temp folder.
+    Y4m,
+}
+
 pub struct SubProbe {
     mpv: Mpv,
     shot: Arc<Shot>,
     width: u32,
     height: u32,
+    image: Option<std::path::PathBuf>,
 }
 
 /// mpv options that decide how the text looks. The player and the probe MUST use the same ones, or the boxes would not sit on the
@@ -93,7 +103,17 @@ impl SubProbe {
     /// outlines and shadows by the video's pixel size, so the hidden clip is scaled to the real video's size (a tiny clip would give
     /// huge outlines). `width` is the width of the measuring frame in pixels
     /// (the result is in fractions, so any value from 640 up works; larger is more precise and slower).
+    /// Starts the probe. A black video of the real size comes from mpv's `lavfi`; a libmpv built without it gets a
+    /// small black video file written to the temp folder instead.
     pub fn start(aspect: f32, video_size: (u32, u32), width: u32) -> Result<SubProbe, ProbeError> {
+        match Self::start_with(aspect, video_size, width, BlackSource::Lavfi) {
+            Ok(p) => Ok(p),
+            Err(ProbeError::Unavailable(_)) | Err(ProbeError::Failed(_)) => Self::start_with(aspect, video_size, width, BlackSource::Y4m),
+        }
+    }
+
+    /// [`SubProbe::start`] with the black picture's source chosen (tests exercise both).
+    pub fn start_with(aspect: f32, video_size: (u32, u32), width: u32, black: BlackSource) -> Result<SubProbe, ProbeError> {
         Mpv::available().map_err(|e| ProbeError::Unavailable(e.to_string()))?;
         let width = width.clamp(320, 3840);
         let height = ((width as f32 / aspect.clamp(0.5, 4.0)).round() as u32).max(64);
@@ -119,10 +139,24 @@ impl SubProbe {
         // a black video of the real video's size (libass scales outlines by the video's pixel size), paused on its first frame;
         // a line is brought on screen by shifting the subtitles (`sub-delay`), not by seeking
         let (vw, vh) = (video_size.0.clamp(64, 8192), video_size.1.clamp(36, 4320));
-        let source = format!("av://lavfi:color=c=black:s={vw}x{vh}:r=1:d=100000");
+        let (source, image) = match black {
+            BlackSource::Lavfi => (format!("av://lavfi:color=c=black:s={vw}x{vh}:r=1:d=100000"), None),
+            BlackSource::Y4m => {
+                static SEQ: AtomicUsize = AtomicUsize::new(0);
+                let path = std::env::temp_dir().join(format!("mirukana-probe-{}-{}.y4m", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
+                // two black grey-scale frames (Y = 0 is black in grey-scale and clips to black in limited range): a tiny uncompressed video every libmpv can read
+                let mut data = format!("YUV4MPEG2 W{vw} H{vh} F1:1 Ip A1:1 Cmono\n").into_bytes();
+                for _ in 0..2 {
+                    data.extend_from_slice(b"FRAME\n");
+                    data.resize(data.len() + (vw * vh) as usize, 0);
+                }
+                std::fs::write(&path, data).map_err(|e| ProbeError::Unavailable(format!("cannot write the black video: {e}")))?;
+                (path.to_string_lossy().into_owned(), Some(path))
+            }
+        };
         mpv.command(&["loadfile", &source]).map_err(|e| ProbeError::Failed(e.to_string()))?;
-        let me = SubProbe { mpv, shot, width, height };
-        me.wait("the black video (this libmpv needs lavfi)", Duration::from_secs(10), |p| p.shot.count.load(Ordering::SeqCst) >= 1 && p.mpv.get("video-params/w").is_some())
+        let me = SubProbe { mpv, shot, width, height, image };
+        me.wait("the black picture", Duration::from_secs(10), |p| p.shot.count.load(Ordering::SeqCst) >= 1 && p.mpv.get("video-params/w").is_some())
             .map_err(|e| ProbeError::Unavailable(e.to_string()))?;
         Ok(me)
     }
@@ -185,12 +219,18 @@ impl SubProbe {
 
     pub fn close(&self) {
         self.mpv.close();
+        if let Some(p) = &self.image {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }
 
 impl Drop for SubProbe {
     fn drop(&mut self) {
         self.mpv.close();
+        if let Some(p) = &self.image {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }
 
