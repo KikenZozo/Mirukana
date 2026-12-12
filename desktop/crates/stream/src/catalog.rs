@@ -181,14 +181,11 @@ pub fn looks_french(t: &str) -> bool {
     if t.is_empty() || t.chars().any(|c| (c as u32) > 0x24F && !c.is_whitespace() && !"’“”«»–—…".contains(c)) {
         return false; // kana, kanji, cyrillic…
     }
-    if t.chars().any(|c| "ñ¿¡ãõ".contains(c)) {
-        return false; // Spanish / Portuguese
-    }
-    if t.chars().any(|c| "àâçéèêëîïôœùûü".contains(c.to_lowercase().next().unwrap_or(c))) {
-        return true;
-    }
-    const WORDS: [&str; 14] = ["les", "des", "une", "dans", "pour", "avec", "sur", "aux", "du", "et", "qui", "mon", "ma", "mes"];
-    t.split(|c: char| !c.is_alphabetic() && c != '\'').any(|w| WORDS.contains(&w.to_lowercase().as_str()))
+    // Accents alone prove nothing (Czech, Portuguese, Vietnamese…): only words that exist in French and in none of the
+    // neighbouring languages count.
+    const FRENCH_WORDS: [&str; 11] = ["les", "des", "une", "dans", "pour", "avec", "aux", "qui", "mes", "saison", "épisode"];
+    let lower = t.to_lowercase();
+    lower.split(|c: char| !c.is_alphabetic()).any(|w| FRENCH_WORDS.contains(&w))
 }
 
 #[cfg(test)]
@@ -230,10 +227,11 @@ mod title_tests {
 
     #[test]
     fn other_languages_and_abbreviations_are_not_french() {
-        for t in ["SNK", "Ataque a los Titanes", "O Ataque dos Titãs", "進撃の巨人", "Shingeki no Kyojin", "Атака титанов", "The Rising of the Shield Hero"] {
+        for t in ["SNK", "Ataque a los Titanes", "O Ataque dos Titãs", "進撃の巨人", "Shingeki no Kyojin", "Атака титанов", "The Rising of the Shield Hero", "Zabiják démonů", "Frieren e a Jornada para o Além", "Il Giardino delle Parole"] {
             assert!(!looks_french(t), "{t}");
         }
-        assert!(looks_french("Princesse Mononoké"));
+        assert!(looks_french("Les Rôdeurs de la nuit"));
+        assert!(looks_french("L'Attaque des Titans"));
         assert!(looks_french("Les Chevaliers du Zodiaque"));
     }
 }

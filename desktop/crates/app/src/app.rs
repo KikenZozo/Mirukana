@@ -1297,7 +1297,7 @@ impl MirukanaApp {
         if self.online_query.is_empty()
             && let Some(now) = &self.stream.now
         {
-            self.online_query = now.anime.display_title().to_string();
+            self.online_query = if now.anime.title_romaji.is_empty() { now.anime.display_title().to_string() } else { now.anime.title_romaji.clone() };
         }
         if self.online_catalog.is_empty() && self.online_rx.is_none() {
             let (tx, rx) = mpsc::channel();

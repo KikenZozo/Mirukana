@@ -215,10 +215,7 @@ fn parse_rss(xml: &str, category: &str) -> Vec<Candidate> {
         let lower = title.to_lowercase();
         out.push(Candidate {
             is_raw: category == "1_4" || lower.contains("raw"),
-            is_batch: lower.contains("batch")
-                || lower.contains("complete")
-                || lower.contains("season")
-                || has_range(&title),
+            is_batch: lower.contains("batch") || lower.contains("complete") || has_range(&title),
             title,
             info_hash: hash.to_lowercase(),
             seeders: tag(item, "nyaa:seeders").and_then(|s| s.parse().ok()).unwrap_or(0),
@@ -270,6 +267,40 @@ fn matches_episode(title: &str, ep: u32) -> bool {
     pats.iter().any(|p| t_padded.contains(p.as_str())) || t_padded.contains(&format!(" - {ep:02}."))
 }
 
+/// The single episode number a release title announces (`S03E11`, `E11`, ` - 11 `), if any.
+pub fn detect_episode(title: &str) -> Option<u32> {
+    let t = title.to_lowercase();
+    let b = t.as_bytes();
+    let number_at = |start: usize| -> Option<(u32, usize)> {
+        let mut e = start;
+        while e < b.len() && b[e].is_ascii_digit() {
+            e += 1;
+        }
+        if e > start && e - start <= 3 { t[start..e].parse().ok().map(|n| (n, e)) } else { None }
+    };
+    // S03E11 / E11 (an `e` that follows a digit or a space, then 2-3 digits that end there)
+    for i in 1..b.len() {
+        if b[i] == b'e' && (b[i - 1].is_ascii_digit() || b[i - 1] == b' ') && let Some((n, end)) = number_at(i + 1) {
+            let sxx = b[i - 1].is_ascii_digit();
+            if (sxx || end - (i + 1) >= 2) && !b.get(end).is_some_and(|c| c.is_ascii_alphanumeric()) {
+                return Some(n);
+            }
+        }
+    }
+    // "Title - 11 [1080p]"
+    let mut from = 0;
+    while let Some(k) = t[from..].find(" - ") {
+        let start = from + k + 3;
+        if let Some((n, end)) = number_at(start)
+            && b.get(end).is_none_or(|c| matches!(c, b' ' | b'[' | b'(' | b'v' | b'.' | b'_'))
+        {
+            return Some(n);
+        }
+        from = start;
+    }
+    None
+}
+
 fn score(c: &Candidate, ep: Option<u32>) -> i64 {
     let t = c.title.to_lowercase();
     let mut s = c.seeders.min(500) as i64;
@@ -281,6 +312,13 @@ fn score(c: &Candidate, ep: Option<u32>) -> i64 {
         && !c.is_batch
     {
         s += 300; // single-episode release: starts streaming right away
+    }
+    if let Some(ep) = ep
+        && !c.is_batch
+        && let Some(found) = detect_episode(&c.title)
+        && found != ep
+    {
+        s -= 5_000; // another episode of the same show
     }
     if t.contains("1080p") {
         s += 80;
@@ -348,7 +386,31 @@ pub fn search_sources(titles: &[String], episode: u32) -> Result<Vec<Candidate>>
 
 #[cfg(test)]
 mod tests {
+    use super::detect_episode;
+
+    #[test]
+    fn episode_numbers_are_read_from_release_names() {
+        assert_eq!(detect_episode("[Erai-raws] Kusuriya no Hitorigoto 3rd Season - 11 [1080p CR WEB-DL AVC AAC][MultiSub][A166B003]"), Some(11));
+        assert_eq!(detect_episode("The Apothecary Diaries S03E11 SUBFRENCH 1080p CR WEB-DL"), Some(11));
+        assert_eq!(detect_episode("[SubsPlease] Sousou no Frieren - 03v2 (1080p) [ABCD1234].mkv"), Some(3));
+        assert_eq!(detect_episode("Show Name E07 1080p"), Some(7));
+        assert_eq!(detect_episode("[Group] Show (BD 1080p HEVC x265 10bit) [Dual Audio]"), None);
+        assert_eq!(detect_episode("[Group] Show - 2024 Remaster [1080p]"), None);
+    }
+
     use super::*;
+
+    #[test]
+    fn other_episodes_rank_below_the_wanted_one() {
+        let mk = |t: &str, seeders| Candidate { title: t.into(), info_hash: t.into(), seeders, size_bytes: 0, is_raw: true, is_batch: false };
+        let mut v = vec![
+            mk("[Erai-raws] Show 3rd Season - 11 [1080p CR WEB-DL]", 4000),
+            mk("[Erai-raws] Show 3rd Season - 01 [1080p CR WEB-DL]", 300),
+        ];
+        rank_candidates(&mut v, 1, &StreamPrefs::default());
+        assert!(v[0].title.contains("- 01"));
+        assert!(!v[0].is_batch, "the word season alone does not make a batch");
+    }
 
     #[test]
     fn episode_matching() {
