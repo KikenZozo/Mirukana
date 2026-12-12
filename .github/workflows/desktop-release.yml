@@ -1,7 +1,8 @@
 name: Mirukana desktop — release (Windows x64, macOS Intel x86_64)
 
 # Manual run: builds the egui + libmpv application in desktop/ and attaches the archives to a DRAFT PRERELEASE.
-#   gh workflow run desktop-release.yml -f release_tag=mirukana-v5.0.0-rc1
+#   gh workflow run desktop-release.yml -f release_tag=mirukana-v5.0.0-rc1            (Windows x64 only)
+#   gh workflow run desktop-release.yml -f release_tag=mirukana-v5.0.0-rc1 -f macos=true   (+ macOS Intel, much slower)
 # Private build for personal use: no installer signing, no updater, no licence.
 on:
   workflow_dispatch:
@@ -9,6 +10,10 @@ on:
       release_tag:
         description: "Tag of the draft prerelease to create or update (e.g. mirukana-v5.0.0-rc1)"
         required: true
+      macos:
+        description: "Also build, test and package macOS Intel (slow: the Intel runners take 30+ minutes). Off by default."
+        type: boolean
+        default: false
   pull_request:
     paths: ["desktop/**", ".github/workflows/desktop-release.yml"]
 
@@ -23,13 +28,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
+        # macOS Intel only when asked for (workflow input `macos`): its runners are slow
+        include: ${{ fromJSON(inputs.macos && '[{"os":"windows-latest","target":"x86_64-pc-windows-msvc"},{"os":"macos-15-intel","target":"x86_64-apple-darwin"},{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"}]' || '[{"os":"windows-latest","target":"x86_64-pc-windows-msvc"},{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"}]') }}
     runs-on: ${{ matrix.os }}
     defaults: { run: { working-directory: desktop, shell: bash } }
     steps:
@@ -92,13 +92,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            name: Mirukana-win-x64
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            name: Mirukana-macos-intel
+        include: ${{ fromJSON(inputs.macos && '[{"os":"windows-latest","target":"x86_64-pc-windows-msvc","name":"Mirukana-win-x64"},{"os":"macos-15-intel","target":"x86_64-apple-darwin","name":"Mirukana-macos-intel"}]' || '[{"os":"windows-latest","target":"x86_64-pc-windows-msvc","name":"Mirukana-win-x64"}]') }}
     runs-on: ${{ matrix.os }}
     defaults: { run: { working-directory: desktop, shell: bash } }
     steps:
