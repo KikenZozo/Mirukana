@@ -35,12 +35,34 @@ jobs:
         # macOS Intel only when asked for (workflow input `macos`): its runners are slow
         include: ${{ fromJSON(inputs.macos && '[{"os":"windows-latest","target":"x86_64-pc-windows-msvc"},{"os":"macos-15-intel","target":"x86_64-apple-darwin"},{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"}]' || '[{"os":"windows-latest","target":"x86_64-pc-windows-msvc"},{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"}]') }}
     runs-on: ${{ (inputs.self_hosted && startsWith(matrix.os, 'windows')) && fromJSON('["self-hosted","windows","x64"]') || matrix.os }}
-    defaults: { run: { working-directory: desktop, shell: bash } }
+    defaults:
+      run:
+        working-directory: desktop
+        # on the self-hosted Windows PC plain `bash` is WSL's: use Git Bash explicitly
+        shell: ${{ (inputs.self_hosted && startsWith(matrix.os, 'windows')) && 'C:\PROGRA~1\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}' || 'bash' }}
     steps:
+      # self-hosted: keep target/ between runs (a clean checkout would delete it and force a full rebuild)
       - uses: actions/checkout@v4
+        with: { clean: "${{ !inputs.self_hosted }}" }
       - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !(inputs.self_hosted && startsWith(matrix.os, 'windows')) }}
         with: { targets: "${{ matrix.target }}" }
+      - name: Rust toolchain (self-hosted Windows)
+        if: ${{ (inputs.self_hosted && startsWith(matrix.os, 'windows')) }}
+        shell: pwsh
+        run: |
+          if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+            Invoke-WebRequest https://win.rustup.rs/x86_64 -OutFile "$env:TEMP\rustup-init.exe"
+            & "$env:TEMP\rustup-init.exe" -y --default-toolchain stable --profile minimal
+            "$env:USERPROFILE\.cargo\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+            $env:PATH += ";$env:USERPROFILE\.cargo\bin"
+          }
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+          cargo --version
       - uses: Swatinem/rust-cache@v2
+        if: ${{ !(inputs.self_hosted && startsWith(matrix.os, 'windows')) }}
         with: { workspaces: desktop }
       - name: Linux libraries
         if: startsWith(matrix.os, 'ubuntu')
@@ -98,9 +120,13 @@ jobs:
       matrix:
         include: ${{ fromJSON(inputs.macos && '[{"os":"windows-latest","target":"x86_64-pc-windows-msvc","name":"Mirukana-win-x64"},{"os":"macos-15-intel","target":"x86_64-apple-darwin","name":"Mirukana-macos-intel"}]' || '[{"os":"windows-latest","target":"x86_64-pc-windows-msvc","name":"Mirukana-win-x64"}]') }}
     runs-on: ${{ (inputs.self_hosted && startsWith(matrix.os, 'windows')) && fromJSON('["self-hosted","windows","x64"]') || matrix.os }}
-    defaults: { run: { working-directory: desktop, shell: bash } }
+    defaults:
+      run:
+        working-directory: desktop
+        shell: ${{ (inputs.self_hosted && startsWith(matrix.os, 'windows')) && 'C:\PROGRA~1\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}' || 'bash' }}
     steps:
       - uses: actions/checkout@v4
+        with: { clean: "${{ !inputs.self_hosted }}" }
       - uses: actions/download-artifact@v4
         with:
           name: app-${{ matrix.target }}
