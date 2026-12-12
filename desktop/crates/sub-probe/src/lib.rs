@@ -96,7 +96,59 @@ pub struct SubProbe {
 
 /// mpv options that decide how the text looks. The player and the probe MUST use the same ones, or the boxes would not sit on the
 /// text. Everything left out stays at mpv's defaults (the file's own ASS styles are used as written).
-pub const SHARED_SUB_OPTIONS: &[(&str, &str)] = &[("sub-ass-override", "no"), ("sub-visibility", "yes"), ("sub-auto", "no"), ("sub-scale", "1.0")];
+pub const SHARED_SUB_OPTIONS: &[(&str, &str)] = &[("sub-visibility", "yes"), ("sub-auto", "no")];
+
+/// How the text is drawn: the file's own styles as authored, or one plain, regular-weight look for every file ("natural").
+/// Both the player and the probe apply [`SubLook::options`], so the measured boxes sit on the text in either case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SubLook {
+    /// `true`: every style of the file is replaced by one moderate, regular-weight, thinly outlined style.
+    pub natural: bool,
+    /// Size in percent (100 = normal).
+    pub size_pct: u32,
+}
+
+impl SubLook {
+    /// The file's own styles, untouched.
+    pub fn original() -> SubLook {
+        SubLook { natural: false, size_pct: 100 }
+    }
+
+    pub fn natural(size_pct: u32) -> SubLook {
+        SubLook { natural: true, size_pct: size_pct.clamp(50, 200) }
+    }
+
+    /// The mpv options that produce this look. Every key is always given, so switching from one look to the other leaves nothing behind.
+    pub fn options(&self) -> Vec<(String, String)> {
+        let kv = |k: &str, v: String| (k.to_string(), v);
+        if self.natural {
+            let size = (40.0 * self.size_pct as f32 / 100.0).round().max(12.0);
+            vec![
+                kv("sub-ass-override", "force".into()),
+                kv("sub-scale", "1.0".into()),
+                kv("sub-bold", "no".into()),
+                kv("sub-font-size", format!("{size}")),
+                kv("sub-border-size", "2.2".into()),
+                kv("sub-shadow-offset", "0.8".into()),
+                kv("sub-use-margins", "no".into()),
+                kv("sub-ass-force-margins", "no".into()),
+                kv("sub-pos", "100".into()),
+            ]
+        } else {
+            vec![
+                kv("sub-ass-override", "no".into()),
+                kv("sub-scale", "1.0".into()),
+                kv("sub-bold", "no".into()),
+                kv("sub-font-size", "55".into()),
+                kv("sub-border-size", "3".into()),
+                kv("sub-shadow-offset", "0".into()),
+                kv("sub-use-margins", "no".into()),
+                kv("sub-ass-force-margins", "no".into()),
+                kv("sub-pos", "100".into()),
+            ]
+        }
+    }
+}
 
 impl SubProbe {
     /// `aspect` is the picture's width / height (the video's display aspect) and `video_size` its size in pixels: libass scales
@@ -136,6 +188,9 @@ impl SubProbe {
         for (k, v) in SHARED_SUB_OPTIONS {
             let _ = mpv.set(k, v);
         }
+        for (k, v) in SubLook::original().options() {
+            let _ = mpv.set(&k, &v);
+        }
         // a black video of the real video's size (libass scales outlines by the video's pixel size), paused on its first frame;
         // a line is brought on screen by shifting the subtitles (`sub-delay`), not by seeking
         let (vw, vh) = (video_size.0.clamp(64, 8192), video_size.1.clamp(36, 4320));
@@ -174,6 +229,13 @@ impl SubProbe {
             std::thread::sleep(Duration::from_millis(8));
         }
         Err(ProbeError::Failed(format!("timed out waiting for {what}")))
+    }
+
+    /// Applies a look (see [`SubLook`]).
+    pub fn set_look(&self, look: &SubLook) {
+        for (k, v) in look.options() {
+            let _ = self.mpv.set(&k, &v);
+        }
     }
 
     /// Loads the subtitle file (replacing the previous one).

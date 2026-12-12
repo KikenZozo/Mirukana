@@ -28,6 +28,8 @@ pub struct ProbeJob {
     pub aspect: f32,
     /// Size of the video in pixels.
     pub video_size: (u32, u32),
+    /// How the text is drawn (must be the player's).
+    pub look: crate::SubLook,
     pub cues: Vec<ProbeCue>,
 }
 
@@ -116,6 +118,7 @@ fn run(rx: Receiver<Msg>, out: Sender<Result<Measured, String>>, focus: Arc<Atom
             }
         }
         let Some((p, _, _)) = probe.as_ref() else { continue };
+        p.set_look(&job.look);
         if let Err(e) = p.load(&job.sub_file) {
             let _ = out.send(Err(e.to_string()));
             continue;

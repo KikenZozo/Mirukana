@@ -418,6 +418,8 @@ pub struct MpvGlPlayer {
     pub egui_tex_id: Option<egui::TextureId>,
     native_osd_shown: bool,
     sub_mode: SubDrawMode,
+    /// mpv options of the "official" look (style override, size, weight, outline), applied whenever mpv paints the subtitles itself.
+    official_look: Vec<(String, String)>,
 }
 
 impl MpvGlPlayer {
@@ -541,6 +543,7 @@ impl MpvGlPlayer {
             egui_tex_id,
             native_osd_shown: false,
             sub_mode: SubDrawMode::Hidden,
+            official_look: Vec::new(),
         })
     }
 
@@ -572,6 +575,7 @@ impl MpvGlPlayer {
                 self.set_prop_str("sub-border-color", "#FF000000");
                 self.set_prop_str("sub-shadow-color", "#FF000000");
                 self.set_prop_str("sub-back-color", "#00000000");
+                self.apply_official_look();
             }
             SubDrawMode::Hidden => {
                 self.set_prop_str("sub-ass-override", "strip");
@@ -583,6 +587,24 @@ impl MpvGlPlayer {
             }
         }
         self.refresh_if_paused();
+    }
+
+    /// Sets how mpv paints the subtitles in the official mode (the same options must be given to the measuring probe).
+    pub fn set_official_look(&mut self, options: Vec<(String, String)>) {
+        if self.official_look == options {
+            return;
+        }
+        self.official_look = options;
+        if self.sub_mode == SubDrawMode::Official {
+            self.apply_official_look();
+            self.refresh_if_paused();
+        }
+    }
+
+    fn apply_official_look(&self) {
+        for (k, v) in &self.official_look {
+            self.set_prop_str(k, v);
+        }
     }
 
     /// Adds a subtitle file as a track and selects it (the previous external ones are removed first).

@@ -73,6 +73,8 @@ pub struct UserSettings {
     pub translation_hover_only: bool,
     /// mpv paints the subtitle file exactly as authored (ASS styles); Mirukana only makes the words clickable.
     pub official_subs: bool,
+    /// Keep the subtitle file's own look (bold, huge, coloured styles). Off by default: one natural look for every file.
+    pub original_sub_style: bool,
     pub sub_lang: crate::sublang::SubLang,
     /// Subtitle time shift (seconds) remembered per episode.
     pub sub_offsets: HashMap<String, f64>,
@@ -98,6 +100,7 @@ impl Default for UserSettings {
             show_translation: true,
             translation_hover_only: false,
             official_subs: true,
+            original_sub_style: false,
             sub_lang: crate::sublang::SubLang::Japanese,
             sub_offsets: HashMap::new(),
             synced_subs: HashMap::new(),

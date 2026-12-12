@@ -29,6 +29,7 @@ use mirukana_sub_engine::{SubtitleTrack, format_time, strip_subtitle_tags};
 
 use crate::demo::build_demo_track;
 use crate::official::{self, Official};
+use mirukana_sub_probe::SubLook;
 use crate::streaming::{StreamEvent, StreamState};
 use crate::sublang::SubLang;
 use mirukana_stream::CatalogAnime;
@@ -154,6 +155,8 @@ pub struct MirukanaApp {
     last_secondary: (String, Option<f64>, Option<f64>),
     sub_source: String,
     official: Official,
+    /// The current line could not be measured: the application draws it itself (still clickable) and mpv's copy is hidden.
+    official_fallback: bool,
     /// Automatic alignment only runs when the viewer asks for it (More ▸ Auto-align), never by itself.
     sync_requested: bool,
     /// A local video to open as soon as the player exists: (video, optional subtitle file). From the command line or a drop.
@@ -297,6 +300,7 @@ impl MirukanaApp {
             last_secondary: (String::new(), None, None),
             sub_source: String::new(),
             official: Official::default(),
+            official_fallback: false,
             sync_requested: false,
             pending_open: parse_open_args(),
             sync_status: String::new(),
@@ -1751,6 +1755,7 @@ impl MirukanaApp {
                 }
             }
 
+            let look = self.sub_look();
             if let Some(mpv) = self.mpv.as_mut() {
                 self.tracks = mpv.tracks();
 
@@ -1827,7 +1832,8 @@ impl MirukanaApp {
                     let aspect = mpv.video_aspect();
                     // the video's size is known a moment after loading: until then nothing is measured
                     let size = mpv.video_size().unwrap_or((0, 0));
-                    if let Some(copy) = (size.0 > 0).then(|| self.official.ensure(&self.jp_track, &src, aspect, size, &self.paths.sub_cache_dir())).flatten() {
+                    mpv.set_official_look(look.options());
+                    if let Some(copy) = (size.0 > 0).then(|| self.official.ensure(&self.jp_track, &src, aspect, size, look, &self.paths.sub_cache_dir())).flatten() {
                         if let Err(e) = mpv.add_subtitle_file(&copy) {
                             self.official.error = Some(e.to_string());
                         }
@@ -1852,8 +1858,10 @@ impl MirukanaApp {
                     }
                     let playhead = self.jp_track.active_index_at(now).or_else(|| self.jp_track.next_index_at(now));
                     self.official.tick(playhead);
-                    mpv.set_sub_draw_mode(SubDrawMode::Official);
+                    self.official_fallback = self.jp_track.active_index_at(now).is_some_and(|i| matches!(self.official.ink(i), Some(None)));
+                    mpv.set_sub_draw_mode(if self.official_fallback { SubDrawMode::Hidden } else { SubDrawMode::Official });
                 } else {
+                    self.official_fallback = false;
                     if self.official.mpv_file.is_some() {
                         self.official.reset();
                     }
@@ -2667,11 +2675,21 @@ impl MirukanaApp {
     }
 
     /// True while mpv paints the Japanese subtitle file itself and the words are made clickable from measured boxes.
+    /// How mpv draws the subtitles (and the probe measures them).
+    fn sub_look(&self) -> SubLook {
+        if self.settings.original_sub_style {
+            SubLook::original()
+        } else {
+            SubLook::natural((self.settings.subtitle_scale.clamp(0.7, 1.6) * 100.0).round() as u32)
+        }
+    }
+
     fn official_overlay_active(&self) -> bool {
         self.settings.official_subs
             && self.settings.sub_lang.is_japanese()
             && self.jp_track.is_external
             && self.official.mpv_file.is_some()
+            && !self.official_fallback
     }
 
     fn render_missing_jp_subs_banner(&mut self, ctx: &egui::Context, stage_rect: Rect) {

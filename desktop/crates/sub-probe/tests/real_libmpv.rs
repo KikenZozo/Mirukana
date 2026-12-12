@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use mirukana_sub_probe::{char_boxes, ProbeCue, ProbeJob, ProbeWorker, SubProbe};
+use mirukana_sub_probe::{char_boxes, ProbeCue, ProbeJob, ProbeWorker, SubLook, SubProbe};
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join(name)
@@ -86,6 +86,7 @@ fn the_worker_measures_every_line_in_the_background_playhead_first() {
         sub_file: fixture("ja.ass"),
         aspect: 16.0 / 9.0,
         video_size: (320, 180),
+        look: SubLook::original(),
         cues: vec![
             ProbeCue { idx: 0, time: 1.0, text: "今日はいい天気ですね。".into() },
             ProbeCue { idx: 1, time: 2.0, text: "猫が好きです。\n二行目".into() },

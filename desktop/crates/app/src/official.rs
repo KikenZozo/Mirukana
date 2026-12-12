@@ -10,13 +10,16 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{Pos2, Rect};
 use mirukana_jp_core::JpToken;
 use mirukana_sub_engine::{SubtitleTrack, decode_subtitle_bytes};
-use mirukana_sub_probe::{LineInk, NRect, ProbeCue, ProbeJob, ProbeWorker, char_boxes};
+use mirukana_sub_probe::{LineInk, NRect, ProbeCue, ProbeJob, ProbeWorker, SubLook, char_boxes};
+
+/// Source file, line count, aspect ×100, video size, look.
+type JobKey = (PathBuf, usize, i32, (u32, u32), SubLook);
 
 #[derive(Default)]
 pub struct Official {
     worker: Option<ProbeWorker>,
     /// What the running job measures: the subtitle file, how many lines it has and the picture aspect (×100).
-    key: Option<(PathBuf, usize, i32, (u32, u32))>,
+    key: Option<JobKey>,
     job: u64,
     boxes: HashMap<usize, Option<LineInk>>,
     /// The delay last given to mpv.
@@ -38,11 +41,11 @@ impl Official {
 
     /// Starts (or keeps) the measurement of `track`, whose file is `source`. Returns the UTF-8 copy that mpv must load when the job is
     /// new (the caller adds it as a subtitle track), `None` when nothing changed.
-    pub fn ensure(&mut self, track: &SubtitleTrack, source: &Path, aspect: f32, video_size: (u32, u32), cache_dir: &Path) -> Option<PathBuf> {
+    pub fn ensure(&mut self, track: &SubtitleTrack, source: &Path, aspect: f32, video_size: (u32, u32), look: SubLook, cache_dir: &Path) -> Option<PathBuf> {
         if aspect < 0.3 || track.cues.is_empty() {
             return None;
         }
-        let key = (source.to_path_buf(), track.cues.len(), (aspect * 100.0).round() as i32, video_size);
+        let key = (source.to_path_buf(), track.cues.len(), (aspect * 100.0).round() as i32, video_size, look);
         if self.key.as_ref() == Some(&key) {
             return None;
         }
@@ -62,7 +65,7 @@ impl Official {
             .enumerate()
             .map(|(i, c)| ProbeCue { idx: i, time: c.start_sec + ((c.end_sec - c.start_sec) * 0.5).clamp(0.05, 0.4), text: c.text.clone() })
             .collect();
-        self.job = worker.start(ProbeJob { sub_file: copy.clone(), aspect, video_size, cues });
+        self.job = worker.start(ProbeJob { sub_file: copy.clone(), aspect, video_size, look, cues });
         self.boxes.clear();
         self.error = None;
         self.key = Some(key);
