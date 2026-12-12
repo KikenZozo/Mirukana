@@ -47,6 +47,7 @@ function mockServices(dictBuf) {
       req.resume();
       return send(200, JSON.stringify({ data: { Page: { media: [{ id: 7, title: { romaji: 'Mock Anime', english: 'Mock Anime', native: 'モックアニメ' }, coverImage: { large: `${base}/cover.svg` }, description: 'Titre factice pour le test.', genres: ['Drama'], tags: [], seasonYear: 2024, format: 'TV', episodes: 12, averageScore: 80 }] } } }));
     }
+    if (u === '/mappings') return send(200, JSON.stringify({ data: [] })); // id mapping service: no counterpart
     if (u === '/cover.svg') return send(200, '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><rect width="200" height="300" fill="#456"/></svg>', 'image/svg+xml');
     if (u === '/addon/manifest.json') return send(200, JSON.stringify({ id: 'com.example.e2e', version: '1.0.0', name: 'Addon E2E', types: ['anime'], resources: ['stream', 'subtitles'] }));
     if (u.startsWith('/addon/stream/')) return send(200, JSON.stringify({ streams: [{ name: 'webm', title: 'fichier de test', url: `${base}/media/test.webm` }, { name: 'torrent', infoHash: '0000000000000000000000000000000000000000' }] }));
@@ -91,7 +92,7 @@ console.log(`== [${browserName}] scenario: addon, catalogue, sources, video, dic
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
 
-  await page.goto(`${appUrl}/?anilist=${encodeURIComponent(mock.base + '/anilist')}&dict=${encodeURIComponent(mock.base + '/dict/manifest.json')}`);
+  await page.goto(`${appUrl}/?anilist=${encodeURIComponent(mock.base + '/anilist')}&dict=${encodeURIComponent(mock.base + '/dict/manifest.json')}&idmap=${encodeURIComponent(mock.base)}`);
   await page.waitForSelector('#trend');
   await page.waitForTimeout(500);
   check('1. page loads, core ready (Découvrir shown)', (await text(page, 'h1')) === 'Découvrir');
@@ -165,7 +166,7 @@ console.log(`== [${browserName}] dictionary file is immutable: 219,330 entries, 
   const appUrl = `http://127.0.0.1:${app.address().port}`;
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
-  await page.goto(`${appUrl}/?anilist=${encodeURIComponent(mock.base + '/anilist')}&dict=${encodeURIComponent(mock.base + '/dict/manifest.json')}`);
+  await page.goto(`${appUrl}/?anilist=${encodeURIComponent(mock.base + '/anilist')}&dict=${encodeURIComponent(mock.base + '/dict/manifest.json')}&idmap=${encodeURIComponent(mock.base)}`);
   await page.waitForSelector('#trend');
   await nav(page, 'dictionary');
   await page.click('#get');

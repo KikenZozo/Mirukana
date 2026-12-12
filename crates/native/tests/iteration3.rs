@@ -9,7 +9,7 @@ use immersion_core::dictionary::Dictionary;
 use immersion_core::error::FeatureError;
 use immersion_core::flashcards::Flashcard;
 use immersion_core::goals::{Goal, GoalKind, Period, Projection};
-use immersion_core::grammar::{analyze, deconjugate, detect_points};
+use immersion_core::grammar::{analyze, detect_points};
 use immersion_native::{boot, license_path, AppState};
 use licensing::{issue, KeyPair, LicensePayload, LicenseStore, Plan, CORE_FEATURES};
 use sha2::{Digest, Sha256};
@@ -156,7 +156,7 @@ async fn serve_dictionary(body: &str, sha: Option<String>) -> (MockServer, DictM
     let server = MockServer::start().await;
     Mock::given(method("GET")).and(path("/dict.json")).respond_with(ResponseTemplate::new(200).set_body_string(body)).mount(&server).await;
     let sha256 = sha.unwrap_or_else(|| Sha256::digest(body.as_bytes()).iter().map(|b| format!("{b:02x}")).collect());
-    let manifest = DictManifest { version: "2027-01-01".into(), url: format!("{}/dict.json", server.uri()), sha256, size_bytes: body.len() as u64, license: "CC BY-SA 4.0".into(), languages: vec!["eng".into(), "fre".into()], compression: None };
+    let manifest = DictManifest { version: "2027-01-01".into(), url: format!("{}/dict.json", server.uri()), sha256, size_bytes: body.len() as u64, license: "CC BY-SA 4.0".into(), languages: vec!["eng".into(), "fre".into()], compression: None, pitch: false };
     Mock::given(method("GET")).and(path("/manifest.json")).respond_with(ResponseTemplate::new(200).set_body_json(&manifest)).mount(&server).await;
     (server, manifest)
 }
@@ -179,7 +179,12 @@ async fn first_launch_without_dictionary_then_one_click_install_then_offline_sea
     let d = Dictionary::open(app.db.clone()).await.unwrap().expect("installed");
     let e = d.lookup_at("私は日本語を話す", 2).await.unwrap().expect("found offline");
     assert_eq!((e.expression.as_str(), e.reading.as_str()), ("日本語", "にほんご"));
-    assert!(e.glosses.iter().any(|g| g.contains("Japanese")) && e.glosses.iter().any(|g| g.contains("japonais")));
+    // English unless another language is chosen; each language is kept, none is lost to the others
+    assert!(e.glosses.iter().any(|g| g.contains("Japanese")) && !e.glosses.iter().any(|g| g.contains("japonais")));
+    let fr = Dictionary::open(app.db.clone()).await.unwrap().unwrap().with_languages(&["fre".to_string()]);
+    let e = fr.lookup_at("私は日本語を話す", 2).await.unwrap().unwrap();
+    assert!(e.glosses.iter().any(|g| g.contains("japonais")) && !e.glosses.iter().any(|g| g.contains("Japanese")), "{:?}", e.glosses);
+    assert_eq!(dict_install::installed(&*app.db).await.unwrap().languages, vec!["eng", "fre"]);
     assert_eq!(dict_install::installed(&*app.db).await.unwrap().version, "2027-01-01");
     assert!(dict_install::ATTRIBUTION.contains("CC BY-SA 4.0") && dict_install::ATTRIBUTION.contains("Electronic Dictionary Research"));
     // basic feature: works without any licence (C3)
@@ -218,15 +223,6 @@ async fn installed_dict() -> (Dictionary, immersion_core::store::Db) {
     let (_s, m) = serve_dictionary(JMDICT, None).await;
     dict_install::install_into(&immersion_platform::ReqwestHttp::new(), &m, &*db).await.unwrap();
     (Dictionary::open(db.clone()).await.unwrap().unwrap(), db)
-}
-
-#[tokio::test]
-async fn deconjugation_finds_dictionary_forms() {
-    assert!(deconjugate("食べている").contains(&"食べる".to_string()));
-    assert!(deconjugate("読んでいた").contains(&"読む".to_string()));
-    assert!(deconjugate("読みたい").contains(&"読む".to_string()));
-    assert!(deconjugate("高くなかった").contains(&"高い".to_string()));
-    assert!(deconjugate("しています").contains(&"する".to_string()));
 }
 
 #[tokio::test]

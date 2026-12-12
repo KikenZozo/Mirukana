@@ -1,0 +1,170 @@
+name: Mirukana desktop — release (Windows x64, macOS Intel x86_64)
+
+# Manual run: builds the egui + libmpv application in desktop/ and attaches the archives to a DRAFT PRERELEASE.
+#   gh workflow run desktop-release.yml -f release_tag=mirukana-v5.0.0-rc1            (Windows x64 only)
+#   gh workflow run desktop-release.yml -f release_tag=mirukana-v5.0.0-rc1 -f macos=true   (+ macOS Intel, much slower)
+# Private build for personal use: no installer signing, no updater, no licence.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag of the draft prerelease to create or update (e.g. mirukana-v5.0.0-rc1)"
+        required: true
+      self_hosted:
+        description: "Run the Windows jobs on the self-hosted Windows runner (labels: self-hosted, windows, x64) instead of GitHub's. Manual runs only."
+        type: boolean
+        default: false
+      macos:
+        description: "Also build, test and package macOS Intel (slow: the Intel runners take 30+ minutes). Off by default."
+        type: boolean
+        default: false
+  pull_request:
+    paths: ["desktop/**", ".github/workflows/desktop-release.yml"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS Intel only when asked for (workflow input `macos`): its runners are slow
+        include: ${{ fromJSON(inputs.macos && '[{"os":"windows-latest","target":"x86_64-pc-windows-msvc"},{"os":"macos-15-intel","target":"x86_64-apple-darwin"},{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"}]' || '[{"os":"windows-latest","target":"x86_64-pc-windows-msvc"},{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"}]') }}
+    runs-on: ${{ (inputs.self_hosted && startsWith(matrix.os, 'windows')) && fromJSON('["self-hosted","windows","x64"]') || matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
+        # on the self-hosted Windows PC plain `bash` is WSL's: use Git Bash explicitly
+        shell: ${{ (inputs.self_hosted && startsWith(matrix.os, 'windows')) && 'C:\PROGRA~1\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}' || 'bash' }}
+    steps:
+      # self-hosted: keep target/ between runs (a clean checkout would delete it and force a full rebuild)
+      - uses: actions/checkout@v4
+        with: { clean: "${{ !inputs.self_hosted }}" }
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !(inputs.self_hosted && startsWith(matrix.os, 'windows')) }}
+        with: { targets: "${{ matrix.target }}" }
+      - name: Rust toolchain (self-hosted Windows)
+        if: ${{ (inputs.self_hosted && startsWith(matrix.os, 'windows')) }}
+        shell: pwsh
+        run: |
+          if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+            Invoke-WebRequest https://win.rustup.rs/x86_64 -OutFile "$env:TEMP\rustup-init.exe"
+            & "$env:TEMP\rustup-init.exe" -y --default-toolchain stable --profile minimal
+            "$env:USERPROFILE\.cargo\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+            $env:PATH += ";$env:USERPROFILE\.cargo\bin"
+          }
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+          cargo --version
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ !(inputs.self_hosted && startsWith(matrix.os, 'windows')) }}
+        with: { workspaces: desktop }
+      - name: Linux libraries
+        if: startsWith(matrix.os, 'ubuntu')
+        run: sudo apt-get update && sudo apt-get install -y libmpv-dev libgl1-mesa-dev libxkbcommon-dev libwayland-dev libx11-dev
+      - name: macOS libmpv (Homebrew, Intel)
+        if: startsWith(matrix.os, 'macos')
+        # Only the tests that drive a real libmpv need it (the application loads it at run time, so building and packaging do not).
+        # Without a bottle Homebrew compiles mpv and all its dependencies for an hour: give up after 15 minutes, those tests then skip.
+        timeout-minutes: 15
+        continue-on-error: true
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+        run: brew install --force-bottle mpv
+      - name: Tests (everything except the window itself)
+        run: cargo test --workspace --exclude mirukana --target ${{ matrix.target }}
+      - name: Build the application
+        run: cargo build --release -p mirukana --target ${{ matrix.target }}
+      # the package job reuses this binary instead of compiling it a second time
+      - name: Keep the binary for the package job
+        if: ${{ !startsWith(matrix.os, 'ubuntu') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.target }}
+          path: |
+            desktop/target/${{ matrix.target }}/release/mirukana
+            desktop/target/${{ matrix.target }}/release/mirukana.exe
+          if-no-files-found: error
+          retention-days: 3
+
+  # The dictionary is the same file on every system: built once, on the fastest runner.
+  dictionary:
+    runs-on: ubuntu-24.04
+    defaults: { run: { working-directory: desktop, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: desktop, shared-key: dictionary }
+      - name: Dictionary (JMdict + KANJIDIC2 + Kanjium)
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+        run: bash scripts/build_dict.sh .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dictionary
+          path: desktop/mirukana_vocab.sqlite3
+          if-no-files-found: error
+          retention-days: 3
+
+  package:
+    needs: [test, dictionary]
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.macos && '[{"os":"windows-latest","target":"x86_64-pc-windows-msvc","name":"Mirukana-win-x64"},{"os":"macos-15-intel","target":"x86_64-apple-darwin","name":"Mirukana-macos-intel"}]' || '[{"os":"windows-latest","target":"x86_64-pc-windows-msvc","name":"Mirukana-win-x64"}]') }}
+    runs-on: ${{ (inputs.self_hosted && startsWith(matrix.os, 'windows')) && fromJSON('["self-hosted","windows","x64"]') || matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
+        shell: ${{ (inputs.self_hosted && startsWith(matrix.os, 'windows')) && 'C:\PROGRA~1\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}' || 'bash' }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { clean: "${{ !inputs.self_hosted }}" }
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-${{ matrix.target }}
+          path: desktop/target/${{ matrix.target }}/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: dictionary
+          path: desktop
+      - name: Windows — LGPL libmpv
+        if: startsWith(matrix.os, 'windows')
+        shell: pwsh
+        run: ../scripts/fetch_libmpv_windows.ps1 -Out libmpv
+      - name: Package
+        env: { TARGET: "${{ matrix.target }}", NAME: "${{ matrix.name }}" }
+        run: |
+          chmod +x "target/$TARGET/release/mirukana" 2>/dev/null || true
+          bash scripts/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: desktop/dist/*
+          if-no-files-found: error
+
+  release:
+    needs: package
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true, pattern: "Mirukana-*" }  # only the archives, not the intermediate binaries
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Draft prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA" --title "$TAG" \
+              --notes "Mirukana (private build). Windows x64 and macOS Intel. macOS needs libmpv: brew install mpv. Unsigned."
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber

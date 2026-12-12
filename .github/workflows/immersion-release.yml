@@ -12,7 +12,17 @@ on:
   # Dry run: a PR touching this file, or a manual run (workflow_dispatch, on any branch), builds every installer (no release, no tag) and uploads them as workflow artifacts.
   pull_request:
     paths: [".github/workflows/immersion-release.yml"]
+  # Manual run. Without `release_tag`: dry run only. With `release_tag` (e.g. immersion-v0.4.0-rc2): also creates that tag on the
+  # commit being built and a DRAFT release holding the installers (the owner publishes it by hand from the Releases page).
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag to create for a draft release (empty = dry run only). Use an -rc tag unless the signing secrets exist."
+        required: false
+        default: ""
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
 
 permissions:
   contents: write
@@ -52,7 +62,7 @@ jobs:
           if [ -n "$S_LIC" ] && [ -n "$S_UPD" ] && [ -n "$S_KEY" ]; then
             echo "Using the repository secrets (production keys)."
             { echo "IMMERSION_LICENSE_PUBLIC_KEY=$S_LIC"; echo "IMMERSION_UPDATER_PUBLIC_KEY=$S_UPD"; echo "TAURI_SIGNING_PRIVATE_KEY=$S_KEY"; echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$S_PWD"; } >> "$GITHUB_ENV"
-          elif [[ "${GITHUB_REF_NAME}" == *-rc* || "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+          elif [[ "${RELEASE_TAG}" == *-rc* || "${GITHUB_EVENT_NAME}" == "pull_request" || ( "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && -z "${RELEASE_TAG}" ) ]]; then
             echo "::warning::No signing secrets: this RC is built with THROW-AWAY keys generated now (private halves discarded). Licences cannot be issued for it and its updates cannot chain to another build. NOT a production build."
             cd immersion
             cargo run -q -p licensing --bin licensectl -- keygen "$RUNNER_TEMP/lic"
@@ -83,6 +93,21 @@ jobs:
           else
             echo "::warning::No Apple signing secrets: the DMG is UNSIGNED and not notarised (not distributable)."
           fi
+      - name: Windows — fetch the LGPL libmpv, run the real-libmpv tests, add it to the installer resources
+        if: startsWith(matrix.os, 'windows')
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ./scripts/fetch_libmpv_windows.ps1 -Out crates/app-tauri/libmpv
+          # immersion-mpv drives the real library (no window, no sound): proves it loads and plays on Windows.
+          $env:PATH = "$((Resolve-Path crates/app-tauri/libmpv).Path);$env:PATH"
+          cargo test -p immersion-mpv -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw "immersion-mpv tests failed with the bundled libmpv" }
+          $f = "crates/app-tauri/tauri.conf.json"
+          $c = Get-Content $f -Raw | ConvertFrom-Json -AsHashtable
+          $c.bundle.resources = [ordered]@{ "libmpv/libmpv-2.dll" = "libmpv-2.dll"; "libmpv/LIBMPV-NOTICE.txt" = "LIBMPV-NOTICE.txt" }
+          $c | ConvertTo-Json -Depth 20 | Set-Content -Encoding UTF8 $f
       - name: Inject the updater public key into the build config (never committed)
         shell: bash
         run: |
@@ -93,10 +118,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: crates/app-tauri
-          tagName: ${{ github.event_name == 'push' && github.ref_name || '' }}
-          releaseName: "Immersion ${{ github.ref_name }}"
+          tagName: ${{ env.RELEASE_TAG }}
+          commitish: ${{ github.sha }}
+          releaseName: "Immersion ${{ env.RELEASE_TAG }}"
           releaseDraft: true
-          prerelease: ${{ contains(github.ref_name, '-rc') }}
+          prerelease: ${{ contains(env.RELEASE_TAG, '-rc') }}
           includeUpdaterJson: true
           args: ${{ matrix.args }} --features custom-protocol
       - name: Dry run — keep the installers and their SHA-256 as workflow artifacts
@@ -106,12 +132,26 @@ jobs:
           mkdir -p dryrun && cd target/release/bundle
           find . -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.dmg' -o -name '*.sig' \) -exec cp {} ../../../dryrun/ \;
           cd ../../../dryrun && (sha256sum * 2>/dev/null || shasum -a 256 *) | tee SHA256SUMS.txt
+      - name: Install the CI-built NSIS setup and check libmpv is installed next to the application (Windows)
+        if: github.event_name != 'push' && startsWith(matrix.os, 'windows')
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dryrun -Filter "*-setup.exe" | Select-Object -First 1
+          Start-Process -FilePath $setup.FullName -ArgumentList "/S", "/D=$env:RUNNER_TEMP\imm-test" -Wait
+          Get-ChildItem -Recurse "$env:RUNNER_TEMP\imm-test" | Where-Object { -not $_.PSIsContainer -and $_.Name -match 'libmpv|LIBMPV|\.exe$' } | ForEach-Object { Write-Host "$($_.FullName) $($_.Length)" }
+          $dll = Get-ChildItem -Recurse "$env:RUNNER_TEMP\imm-test" -Filter "libmpv-2.dll" | Select-Object -First 1
+          if (-not $dll) { throw "libmpv-2.dll is not in the installed application" }
+          $exe = Get-ChildItem -Recurse "$env:RUNNER_TEMP\imm-test" -Filter "app-tauri.exe" | Select-Object -First 1
+          Write-Host "exe dir: $($exe.DirectoryName)  dll dir: $($dll.DirectoryName)"
       - name: Install the CI-built .deb and check it starts (Linux)
         if: github.event_name != 'push' && startsWith(matrix.os, 'ubuntu')
         shell: bash
         run: |
           sudo apt-get install -y xvfb ./dryrun/*.deb
           dpkg -L immersion | grep -E 'bin/|\.desktop'
+          dpkg -s immersion | grep '^Depends:' | grep -q libmpv2 || { echo "FAIL: the .deb does not depend on libmpv2"; exit 1; }
+          ldconfig -p | grep -q 'libmpv.so.2' || { echo "FAIL: libmpv.so.2 was not installed with the .deb"; exit 1; }
+          echo "OK: the .deb depends on libmpv2 and libmpv.so.2 is installed"
           set +e; timeout 12 xvfb-run -a /usr/bin/app-tauri; rc=$?
           # 124 = still running when the timeout fired = it started and did not crash
           [ "$rc" -eq 124 ] && echo "OK: installed .deb starts and keeps running" || { echo "FAIL: exit code $rc"; exit 1; }
@@ -121,8 +161,32 @@ jobs:
           name: installers-${{ matrix.os }}
           path: dryrun/*
 
+  # A separate program (never bundled with the installers above): the user runs it and adds its address in the Addons screen.
+  addon-nyaa:
+    if: github.event_name != 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, file: nyaa-addon }
+          - { os: windows-latest, file: nyaa-addon.exe }
+          - { os: macos-latest, file: nyaa-addon }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - run: cargo test -p nyaa-addon
+      - run: cargo build --release -p nyaa-addon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nyaa-addon-${{ matrix.os }}
+          path: target/release/${{ matrix.file }}
+
   checksums:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     needs: build
     runs-on: ubuntu-24.04
     steps:
@@ -131,7 +195,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir assets && cd assets
-          gh release download "${{ github.ref_name }}" --repo "${{ github.repository }}" --pattern '*' 
+          gh release download "$RELEASE_TAG" --repo "${{ github.repository }}" --pattern '*' 
           rm -f SHA256SUMS.txt
           sha256sum * | tee SHA256SUMS.txt
-          gh release upload "${{ github.ref_name }}" SHA256SUMS.txt --repo "${{ github.repository }}" --clobber
+          gh release upload "$RELEASE_TAG" SHA256SUMS.txt --repo "${{ github.repository }}" --clobber

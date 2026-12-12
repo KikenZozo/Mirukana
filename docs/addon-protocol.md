@@ -63,14 +63,20 @@ All answers are `200` with JSON. **Unknown id → empty list, not an error.**
 ```json
 { "streams": [{ "name": "1080p", "title": "Episode 1", "url": "https://host/file.mp4" }] }
 ```
-* `url` — a direct media URL the player can open. **This is the only kind of stream the
-  application plays in this version.**
-* `infoHash` / `fileIdx` — accepted and de-duplicated, but **not resolved** by the application at
-  this stage. An addon returning only `infoHash` streams yields nothing playable.
+* `url` — a direct media URL the player can open. Played by every build of the application.
+* `infoHash` (40 hexadecimal characters) / `fileIdx` (index of the video file, optional; the largest
+  file is played when absent) — played by the **desktop application only**, which opens the source with a
+  local engine and gives the player the address of a local stream (`docs/architecture.md`, « Sources
+  `infoHash` dans l'interface »). The web build lists these sources greyed out, with the reason. A malformed
+  `infoHash` is listed greyed out too and never reaches the engine.
+* `sources` — optional, with an `infoHash`: `tracker:<announce url>` and `dht:<infohash>` entries telling where to find
+  peers. Only `tracker:` entries are used, and only `udp`/`http`/`https` URLs with a public host (no credentials, no
+  `localhost`, loopback, private or link-local address), at most 12. Other fields an addon may send
+  (`behaviorHints`, …) are ignored.
 * Optional hints (ignored when absent) let clients filter and sort: `size` (bytes), `published`
   (Unix seconds), `subLangs` (ISO 639 codes of subtitles shipped with the source). Resolution and
   codec are read from `name`/`title` (`1080p`, `HEVC`, `x264`, `AV1`, `4K`, …) — write them there.
-* Streams are de-duplicated across addons by `infoHash`+`fileIdx`, or by URL.
+* Streams are de-duplicated across addons by `infoHash`+`fileIdx` (hash compared case-insensitively; a missing `fileIdx`, i.e. "the largest file", is **not** the same source as `fileIdx: 0`), or by URL.
 * Malformed entries are dropped individually; they do not invalidate the others.
 
 ### `GET /subtitles/{type}/{id}.json` → `{ "subtitles": [Subtitle] }`

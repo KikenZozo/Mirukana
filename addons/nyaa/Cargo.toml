@@ -1,0 +1,21 @@
+[package]
+name = "nyaa-addon"
+description = "Standalone source addon for the immersion player: searches nyaa.si for the episode asked, raw releases first"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# A separate program the user runs and adds by URL. It is NOT a dependency of the application and is never bundled with it.
+[dependencies]
+addon-protocol = { workspace = true }
+addon-sdk = { path = "../../crates/addon-sdk" }
+tokio.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+urlencoding.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+wiremock.workspace = true

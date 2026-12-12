@@ -50,20 +50,36 @@ l'application affiche alors un bandeau rouge « BUILD DE DÉVELOPPEMENT ». Comm
 4. Vérifier les artefacts, puis publier le brouillon (le feed `releases/latest/download/latest.json` ne voit que les releases publiées).
 5. Vérifier un artefact : `sha256sum -c SHA256SUMS.txt --ignore-missing` (Linux), `Get-FileHash` (Windows), `shasum -a 256` (macOS).
 
+## libmpv dans les installateurs
+* **Windows** : `scripts/fetch_libmpv_windows.ps1` télécharge le build **LGPL** de libmpv (shinchiro/mpv-winbuild-cmake, dernière release), l'empile dans
+  `crates/app-tauri/libmpv/` (ignoré par git) ; le workflow l'ajoute aux `bundle.resources` du build (config modifiée à la volée, jamais commitée).
+  Le job `windows-build` (runner self-hosted) et le job `build` de la release (dry-run) produisent un installateur avec la DLL et vérifient qu'elle est installée.
+  La somme SHA-256 de l'archive téléchargée est écrite dans `LIBMPV-NOTICE.txt` (elle n'est pas épinglée : la dernière release est prise).
+* **Linux** : `.deb` dépend de `libmpv2`, `.rpm` de `mpv-libs`. L'AppImage n'embarque rien. **macOS** : non embarqué.
+* Licence : libmpv LGPL-2.1+ chargé dynamiquement, remplaçable ; ne jamais publier un build **GPL** de libmpv avec l'application.
+
 ## Signature de code des installateurs
 * **Windows** : sans certificat de signature de code, le MSI/NSIS s'installe mais **SmartScreen affiche « Windows a protégé votre ordinateur »**
   (éditeur inconnu) jusqu'à ce que la réputation se construise. Certificat (OV/EV) via `bundle.windows.certificateThumbprint`. **Non fait.**
 * **macOS** : signature « Developer ID » + notarisation **obligatoires** hors App Store ; secrets `APPLE_*` du workflow. **Non faits** : le DMG n'est pas distribuable.
 * **Linux** : pas de signature de paquet ; l'intégrité repose sur `SHA256SUMS.txt` et sur la signature des mises à jour.
 
+## Release de test depuis un déclenchement manuel
+Actions → *Immersion — release installers* → *Run workflow* → champ `release_tag` (ex. `immersion-v0.4.0-rc2`) : la CI construit les trois
+installateurs, crée le tag sur le commit construit et une release **en brouillon** (préversion pour un tag `-rc`), puis ajoute `SHA256SUMS.txt`.
+Le propriétaire la publie à la main depuis la page Releases. Champ vide = essai à blanc (artefacts du run uniquement). Un tag sans `-rc` exige les
+secrets de signature.
+
 ## Release du dictionnaire
 Le dictionnaire (JMdict, CC BY-SA 4.0) est un asset **hébergé par le projet**, téléchargé uniquement sur clic de l'utilisateur.
-1. Actions → *Immersion — publish the dictionary asset* → *Run workflow* (champ `version` facultatif : par défaut la date du dictionnaire).
-   Le workflow télécharge la release officielle `jmdict-simplified` (anglais), exécute `scripts/build_dictionary_release.py`
-   (réduction aux champs utiles + gzip, ≈ 9 Mo), crée la release GitHub `dictionary` avec `jmdict.json.gz`, `manifest.json` (SHA-256, taille,
-   licence) et `ATTRIBUTION.txt`, puis re-télécharge l'asset pour vérifier le SHA-256 (échoue si le dépôt est privé).
+1. Actions → *Immersion — publish the dictionary asset* → *Run workflow*. Champs : `version` (facultatif), `languages` (`all` par défaut :
+   JMdict multilingue), `publish` (**`false` par défaut** = essai à blanc : l'asset est construit, testé sur données réelles et attaché à
+   l'exécution, rien n'est publié). Le workflow télécharge `jmdict-simplified` et les accents de hauteur Kanjium (CC BY-SA 4.0), exécute les tests du
+   constructeur, `scripts/build_dictionary_release.py` (format 2 : entrées, accents ; échoue si la fusion d'accents est insuffisante), puis les tests
+   `dictionary_engine` sur l'asset réel. Avec `publish=true` seulement : création de la release GitHub `dictionary` (`jmdict.json.gz`, `manifest.json`,
+   `ATTRIBUTION.txt`) et re-téléchargement pour vérifier le SHA-256 (échoue si le dépôt est privé).
 2. L'URL du manifeste est `DEFAULT_MANIFEST_URL` (`core/src/dict_install.rs`) ; variable de dev `IMMERSION_DICT_MANIFEST_URL`.
-3. À la main (si besoin) : `python3 scripts/build_dictionary_release.py <jmdict-eng-X.json> <version> <url_de_base> <dossier>`, puis téléverser les 3 fichiers.
+3. À la main (si besoin) : `python3 scripts/build_dictionary_release.py <jmdict-all.json> <version> <url_de_base> <dossier> [accents.txt]`, puis téléverser les 3 fichiers.
 4. L'attribution (« JMdict © EDRDG, CC BY-SA 4.0 ») est affichée dans Réglages → Dictionnaire et dans les CGU ; ne jamais la retirer.
 5. Vérifier depuis une installation propre : Réglages → *Télécharger* → installation en quelques secondes, recherche hors-ligne. Si l'asset est absent ou le dépôt privé, l'application affiche un message clair (jamais une erreur 404 brute).
 

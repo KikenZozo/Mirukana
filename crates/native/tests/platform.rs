@@ -31,7 +31,7 @@ impl HttpClient for FakeHttp {
 async fn the_dictionary_installer_runs_on_any_http_client_and_any_storage() {
     let asset = r#"{"words":[{"id":1,"kanji":[{"common":true,"text":"x"}],"kana":[{"text":"y"}],"sense":[{"partOfSpeech":["n"],"gloss":[{"lang":"eng","text":"z"}]}]}]}"#.as_bytes().to_vec();
     let sha: String = Sha256::digest(&asset).iter().map(|b| format!("{b:02x}")).collect();
-    let m = DictManifest { version: "1".into(), url: "https://example.test/dict.json".into(), sha256: sha, size_bytes: asset.len() as u64, license: "CC BY-SA 4.0".into(), languages: vec![], compression: None };
+    let m = DictManifest { version: "1".into(), url: "https://example.test/dict.json".into(), sha256: sha, size_bytes: asset.len() as u64, license: "CC BY-SA 4.0".into(), languages: vec![], compression: None, pitch: false };
     let http = FakeHttp { manifest: serde_json::to_vec(&m).unwrap(), asset };
     let fetched = dict_install::fetch_manifest(&http, "https://example.test/manifest.json").await.unwrap();
     assert_eq!(fetched, m);

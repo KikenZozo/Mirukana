@@ -209,6 +209,52 @@ pub async fn aggregate_subtitles(
     merge(outcomes, queried, |s| Some(s.url.clone()), |s, a| s.addon_id = Some(a.to_string()))
 }
 
+/// Splits `addons` by the first of `ids` each one handles for `resource`/`kind` (ids are in order of preference): an
+/// addon is asked once, with the identifier its manifest understands. Addons that handle none of them are left out.
+fn assign_ids(addons: &[InstalledAddon], resource: ResourceName, kind: &str, ids: &[String]) -> Vec<(String, Vec<InstalledAddon>)> {
+    let mut groups: Vec<(String, Vec<InstalledAddon>)> = Vec::new();
+    for a in addons.iter().filter(|a| a.enabled) {
+        if let Some(id) = ids.iter().find(|id| a.manifest.handles(resource, kind, id)) {
+            match groups.iter_mut().find(|(g, _)| g == id) {
+                Some((_, v)) => v.push(a.clone()),
+                None => groups.push((id.clone(), vec![a.clone()])),
+            }
+        }
+    }
+    groups
+}
+
+fn combine<T>(parts: Vec<Aggregate<T>>, key: impl Fn(&T) -> Option<String>) -> Aggregate<T> {
+    let mut out = Aggregate { items: Vec::new(), failures: Vec::new(), queried: 0, skipped_entries: 0 };
+    let mut seen = HashSet::new();
+    for p in parts {
+        out.queried += p.queried;
+        out.skipped_entries += p.skipped_entries;
+        out.failures.extend(p.failures);
+        for it in p.items {
+            if key(&it).is_none_or(|k| seen.insert(k)) {
+                out.items.push(it);
+            }
+        }
+    }
+    out
+}
+
+/// [`aggregate_streams`] for a title that has several identifiers (`kitsu:7442:3`, `anilist:16498:3`, …): each addon is
+/// queried with the first identifier it handles. De-duplicated across identifiers like within one.
+pub async fn aggregate_streams_multi(client: &AddonClient, addons: &[InstalledAddon], tracker: &HealthTracker, kind: &str, ids: &[String]) -> Aggregate<Stream> {
+    let groups = assign_ids(addons, ResourceName::Stream, kind, ids);
+    let parts = join_all(groups.iter().map(|(id, g)| aggregate_streams(client, g, tracker, kind, id))).await;
+    combine(parts, |s| s.dedup_key())
+}
+
+/// [`aggregate_subtitles`] with several identifiers, see [`aggregate_streams_multi`].
+pub async fn aggregate_subtitles_multi(client: &AddonClient, addons: &[InstalledAddon], tracker: &HealthTracker, kind: &str, ids: &[String]) -> Aggregate<Subtitle> {
+    let groups = assign_ids(addons, ResourceName::Subtitles, kind, ids);
+    let parts = join_all(groups.iter().map(|(id, g)| aggregate_subtitles(client, g, tracker, kind, id))).await;
+    combine(parts, |s| Some(s.url.clone()))
+}
+
 /// One catalog of every addon that exposes it, merged and de-duplicated by id.
 pub async fn aggregate_catalog(
     client: &AddonClient,

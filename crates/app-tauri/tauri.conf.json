@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Immersion",
-  "version": "0.4.0-1",
+  "version": "0.4.0-2",
   "identifier": "app.immersion.player",
   "build": {
     "frontendDist": "../../frontend"
@@ -18,7 +18,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' https: data: asset: http://asset.localhost; media-src 'self' https: http: asset: http://asset.localhost blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost",
+      "csp": "default-src 'self'; img-src 'self' https: data: asset: http://asset.localhost http://127.0.0.1:*; media-src 'self' https: http: asset: http://asset.localhost blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost",
       "assetProtocol": {
         "enable": true,
         "scope": []
@@ -37,7 +37,11 @@
     ],
     "createUpdaterArtifacts": true,
     "longDescription": "Lecteur d'immersion japonaise : addons choisis par l'utilisateur, sous-titres, dictionnaire.",
-    "publisher": "Immersion"
+    "publisher": "Immersion",
+    "linux": {
+      "deb": { "depends": ["libmpv2"] },
+      "rpm": { "depends": ["mpv-libs"] }
+    }
   },
   "plugins": {
     "updater": {

@@ -133,6 +133,21 @@ impl AddonManager {
         Ok(agg)
     }
 
+    /// [`streams`](Self::streams) for a title with several identifiers, in order of preference (each addon gets the first it handles).
+    pub async fn streams_multi(&self, kind: &str, ids: &[String]) -> Result<Aggregate<Stream>, AddonError> {
+        let addons = self.installed().await?;
+        let agg = addon_protocol::aggregate_streams_multi(&self.client, &addons, &self.health, kind, ids).await;
+        self.persist_health(&agg.failures, &addons).await?;
+        Ok(agg)
+    }
+
+    pub async fn subtitles_multi(&self, kind: &str, ids: &[String]) -> Result<Aggregate<Subtitle>, AddonError> {
+        let addons = self.installed().await?;
+        let agg = addon_protocol::aggregate_subtitles_multi(&self.client, &addons, &self.health, kind, ids).await;
+        self.persist_health(&agg.failures, &addons).await?;
+        Ok(agg)
+    }
+
     pub async fn subtitles(&self, kind: &str, id: &str) -> Result<Aggregate<Subtitle>, AddonError> {
         let addons = self.installed().await?;
         let agg = aggregate_subtitles(&self.client, &addons, &self.health, kind, id).await;
