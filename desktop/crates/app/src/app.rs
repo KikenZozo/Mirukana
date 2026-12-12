@@ -2010,7 +2010,7 @@ impl MirukanaApp {
                         settings_dirty = true;
                     }
                     if ui
-                        .checkbox(&mut self.settings.show_translation, "Translation line under the subtitle")
+                        .checkbox(&mut self.settings.show_translation, "Translation line (bottom of the picture)")
                         .changed()
                     {
                         settings_dirty = true;
@@ -2020,7 +2020,7 @@ impl MirukanaApp {
                         }
                     }
                     if self.settings.show_translation
-                        && ui.checkbox(&mut self.settings.translation_hover_only, "Hide it until I hover it").changed()
+                        && ui.checkbox(&mut self.settings.translation_hover_only, "Only show it when I hover the subtitle").changed()
                     {
                         settings_dirty = true;
                     }
@@ -2041,18 +2041,20 @@ impl MirukanaApp {
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Dictionary");
-                        ComboBox::from_id_salt("top_dict_lang")
-                            .selected_text(self.settings.dict_language.label())
-                            .show_ui(ui, |ui| {
-                                for lang in DictLanguage::ALL {
-                                    if ui.selectable_label(self.settings.dict_language == lang, lang.label()).clicked() {
-                                        self.settings.dict_language = lang;
-                                        self.trans_track = TransTrack::default();
-                                        settings_dirty = true;
-                                    }
-                                }
-                            });
+                        // Plain buttons: a drop-down opened inside a menu is a separate popup, so the first click closed the
+                        // whole menu and the language could never be changed.
+                        ui.label("Dictionary & translation");
+                        for lang in DictLanguage::ALL {
+                            if ui
+                                .selectable_label(self.settings.dict_language == lang, lang.short_label())
+                                .on_hover_text(lang.label())
+                                .clicked()
+                            {
+                                self.settings.dict_language = lang;
+                                self.trans_track = TransTrack::default();
+                                settings_dirty = true;
+                            }
+                        }
                     });
                     ui.separator();
                     if ui.checkbox(&mut self.show_transcript, "Transcript panel").changed() {
@@ -3047,7 +3049,7 @@ impl MirukanaApp {
 
                     if let Some(view) = &trans_view {
                         ui.add_space(6.0 * font_scale);
-                        let (hov, retry) = translation_strip(ui, view, max_w, font_scale, self.settings.translation_hover_only);
+                        let (hov, retry) = translation_strip(ui, view, max_w, font_scale, self.settings.translation_hover_only && !hovered_any_word);
                         hovered_translation = hov;
                         retry_translation = retry;
                     }
@@ -3185,30 +3187,18 @@ impl MirukanaApp {
             }
         }
 
-        // Sentence translation strip, just under the line (above it when the line is at the very bottom of the picture)
+        // Translation line: at the very bottom of the picture, the subtitle just above it (see `translation_line`)
         let mut hovered_translation = false;
         if self.settings.show_translation {
             let ctx = ui.ctx().clone();
             if let Some(view) = self.translation_view(&ctx, &text) {
-                let b = ink.bounds();
-                let below = b.y1 < 0.9;
-                let (anchor, pivot) = if below {
-                    (Pos2::new(video.center().x, video.min.y + b.y1 * video.height() + 6.0), Align2::CENTER_TOP)
-                } else {
-                    (Pos2::new(video.center().x, video.min.y + b.y0 * video.height() - 6.0), Align2::CENTER_BOTTOM)
-                };
-                let max_w = (video.width() - 80.0).clamp(260.0, 1100.0);
-                let mut retry = false;
-                Area::new(Id::unique("official_translation"))
-                    .order(Order::Foreground)
-                    .movable(false)
-                    .pivot(pivot)
-                    .fixed_pos(anchor)
-                    .show(ui.ctx(), |ui| {
-                        let (hov, r) = translation_strip(ui, &view, max_w, 1.0, self.settings.translation_hover_only);
-                        hovered_translation = hov;
-                        retry = r;
-                    });
+                let bnd = ink.bounds();
+                let sub_rect = Rect::from_min_max(
+                    Pos2::new(video.min.x + bnd.x0 * video.width(), video.min.y + bnd.y0 * video.height()),
+                    Pos2::new(video.min.x + bnd.x1 * video.width(), video.min.y + bnd.y1 * video.height()),
+                );
+                let (hov, retry) = translation_line(ui, &view, video, sub_rect, self.settings.translation_hover_only);
+                hovered_translation = hov;
                 if retry {
                     let key = self.translation_key(&text);
                     self.translations.remove(&key);
@@ -3276,20 +3266,18 @@ impl MirukanaApp {
                                 if ui.small_button("✕").clicked() {
                                     close_popup = true;
                                 }
-                                ComboBox::from_id_salt("popup_dict_lang")
-                                    .selected_text(dict_lang.short_label())
-                                    .width(46.0)
-                                    .show_ui(ui, |ui| {
-                                        for lang in DictLanguage::ALL {
-                                            if ui
-                                                .selectable_label(dict_lang == lang, lang.label())
-                                                .clicked()
-                                            {
-                                                dict_lang = lang;
-                                                popup_lang_changed = true;
-                                            }
-                                        }
-                                    });
+                                // right-to-left layout: iterate backwards so the buttons read EN FR ES DE RU
+                                for lang in DictLanguage::ALL.iter().rev().copied() {
+                                    if ui
+                                        .selectable_label(dict_lang == lang, RichText::new(lang.short_label()).size(12.5))
+                                        .on_hover_text(lang.label())
+                                        .clicked()
+                                        && dict_lang != lang
+                                    {
+                                        dict_lang = lang;
+                                        popup_lang_changed = true;
+                                    }
+                                }
                                 if !sel.kanji_list.is_empty() {
                                     if ui
                                         .selectable_label(
@@ -3570,6 +3558,7 @@ impl MirukanaApp {
 
         if popup_lang_changed {
             self.settings.dict_language = dict_lang;
+            self.trans_track = TransTrack::default();
             self.save_settings();
             sel.entries.sort_by(|a, b| {
                 let (sa, fa) = a.senses_for(dict_lang);
@@ -4336,46 +4325,70 @@ impl eframe::App for MirukanaApp {
 /// The hidden translation strip under the Japanese subtitle: a dim pill that reveals the
 /// full-sentence translation while the pointer is over it. Returns (hovered, retry requested).
 fn translation_strip(ui: &mut Ui, view: &TransState, max_w: f32, scale: f32, hover_only: bool) -> (bool, bool) {
-    let font = FontId::proportional(19.0 * scale.min(1.35));
+    // (the line under a subtitle drawn by the application itself; the official overlay uses `translation_line`)
+    let font = FontId::proportional(18.0 * scale.min(1.35));
     let (text, ready) = match view {
         TransState::Ready(t) => (t.clone(), true),
         TransState::Pending => ("Translating…".to_string(), false),
         TransState::Failed(_) => ("Translation unavailable — click to retry".to_string(), false),
     };
-    let galley = ui.painter().layout(text.clone(), font.clone(), Color32::WHITE, (max_w - 40.0).max(160.0));
-    let size = Vec2::new((galley.size().x + 40.0).max(260.0), galley.size().y + 18.0);
+    let galley = ui.painter().layout(text, font, Color32::WHITE, (max_w - 40.0).max(160.0));
+    let size = Vec2::new((galley.size().x + 28.0).max(120.0), galley.size().y + 10.0);
     let sense = if matches!(view, TransState::Failed(_)) { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     let resp = if let TransState::Failed(e) = view { resp.on_hover_text(e.clone()) } else { resp };
-    let revealed = ready && (!hover_only || resp.hovered());
-    let painter = ui.painter();
-    painter.rect_filled(
-        rect,
-        CornerRadius::same(12),
-        Color32::from_black_alpha(if revealed { 215 } else { 105 }),
-    );
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(12),
-        Stroke::new(1.0, Color32::from_white_alpha(if revealed { 70 } else { 28 })),
-        egui::StrokeKind::Inside,
-    );
-    if revealed {
-        painter.galley(rect.center() - galley.size() / 2.0, galley, Color32::WHITE);
-    } else {
-        let label = if ready { "Translation  ·  hover to reveal".to_string() } else { text };
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::proportional(14.0 * scale.min(1.3)),
-            Color32::from_white_alpha(120),
-        );
+    // hover-only mode: nothing is drawn until the pointer is on the subtitle (the caller turns `hover_only` off then) or here
+    if hover_only && !resp.hovered() {
+        return (false, false);
     }
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(8), Color32::from_black_alpha(34)); // barely there
+    paint_outlined_galley(painter, rect.center() - galley.size() / 2.0, galley, Color32::from_white_alpha(if ready { 235 } else { 150 }), 1.1);
     if matches!(view, TransState::Failed(_)) && resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     (resp.hovered(), resp.clicked())
+}
+
+/// Translation line of the official overlay. It sits at the very bottom of the picture with the subtitle just above it;
+/// when the subtitle itself is at the bottom edge it goes right under the subtitle if there is room, above it otherwise.
+/// The backdrop is nearly transparent and the text outlined so it never breaks the immersion. With `hover_only` nothing is
+/// drawn until the pointer is over the subtitle or the line itself. Returns (pointer on it, retry requested).
+fn translation_line(ui: &mut Ui, view: &TransState, video: Rect, sub_rect: Rect, hover_only: bool) -> (bool, bool) {
+    let fs = (video.height() / 720.0 * 19.0).clamp(14.0, 30.0);
+    let (text, ready, failed) = match view {
+        TransState::Ready(t) => (t.clone(), true, false),
+        TransState::Pending => ("Translating…".to_string(), false, false),
+        TransState::Failed(_) => ("Translation unavailable — click to retry".to_string(), false, true),
+    };
+    let max_w = (video.width() - 80.0).clamp(260.0, 1200.0);
+    let galley = ui.painter().layout(text, FontId::proportional(fs), Color32::WHITE, max_w - 28.0);
+    let size = Vec2::new(galley.size().x + 28.0, galley.size().y + 10.0);
+    let mut top = video.max.y - 4.0 - size.y;
+    let sub_zone = sub_rect.expand2(Vec2::new(0.0, 1.0));
+    let at = |top: f32| Rect::from_min_size(Pos2::new(video.center().x - size.x / 2.0, top), size);
+    if at(top).intersects(sub_zone) {
+        top = if sub_rect.max.y + 3.0 + size.y <= video.max.y { (video.max.y - size.y).min(sub_rect.max.y + 3.0).max(sub_rect.max.y + 3.0) } else { sub_rect.min.y - 3.0 - size.y };
+    }
+    let rect = at(top);
+    let pointer = ui.ctx().pointer_hover_pos();
+    let on_sub = pointer.is_some_and(|p| sub_rect.expand2(Vec2::new(10.0, 8.0)).contains(p));
+    let on_line = pointer.is_some_and(|p| rect.contains(p));
+    if hover_only && !(on_sub || on_line) {
+        return (false, false);
+    }
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(Order::Foreground, Id::unique("translation_line")));
+    painter.rect_filled(rect, CornerRadius::same(8), Color32::from_black_alpha(30));
+    paint_outlined_galley(&painter, rect.center() - galley.size() / 2.0, galley, Color32::from_white_alpha(if ready { 232 } else { 150 }), (fs / 17.0).max(1.0));
+    let mut retry = false;
+    if failed {
+        let resp = ui.interact(rect, ui.scope_id().with("translation_retry"), Sense::click());
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        retry = resp.clicked();
+    }
+    (on_line, retry)
 }
 
 /// Découpe une lecture japonaise en moras (en rattachant les petits ゃ/ゅ/ょ/ぁ/ぃ/ぅ/ぇ/ぉ à la mora précédente).
@@ -4658,11 +4671,11 @@ mod translation_visual {
             ui.painter().rect_filled(ui.max_rect(), 0.0, Color32::from_rgb(60, 90, 70));
             ui.vertical_centered(|ui| {
                 ui.add_space(8.0);
-                translation_strip(ui, &TransState::Ready("I'm so hungry I could eat a whole horse right now.".into()), 800.0, 1.0, true);
+                translation_strip(ui, &TransState::Ready("I'm so hungry I could eat a whole horse right now.".into()), 800.0, 1.0, false);
                 ui.add_space(8.0);
-                translation_strip(ui, &TransState::Pending, 800.0, 1.0, true);
+                translation_strip(ui, &TransState::Pending, 800.0, 1.0, false);
                 ui.add_space(8.0);
-                translation_strip(ui, &TransState::Failed("offline".into()), 800.0, 1.0, true);
+                translation_strip(ui, &TransState::Failed("offline".into()), 800.0, 1.0, false);
             });
         });
         h.step();
