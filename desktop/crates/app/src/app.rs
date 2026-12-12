@@ -399,7 +399,7 @@ impl MirukanaApp {
         let db_path = self.paths.db_path();
         let (tx, rx) = mpsc::channel();
         self.dict_import_rx = Some(rx);
-        self.show_toast("Indexing JMdict + KANJIDIC2 + Pitch Accents...");
+        self.show_toast("Indexation du dictionnaire (JMdict, KANJIDIC2, accents)…");
 
         thread::spawn(move || {
             let res = (|| -> anyhow::Result<(usize, usize)> {
@@ -548,22 +548,22 @@ impl MirukanaApp {
     /// Starts streaming `episode` of `anime`: find a torrent, connect, then play over loopback HTTP.
     /// Plays a file from the disk. A subtitle file next to it (same name, `.ja`/`.jp` or not) is picked up like an online one.
     fn open_local_video(&mut self, video: PathBuf, subtitle: Option<PathBuf>) {
-        let title = video.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Video".into());
+        let title = video.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Vidéo".into());
         let key = format!("local:{}", video.display());
         self.load_stream_url(video.to_string_lossy().into_owned(), key, title);
         let sub = subtitle.or_else(|| neighbour_subtitle(&video));
         if let Some(sub) = sub {
-            self.pending_auto_sub = Some((sub, "a file next to the video".into()));
+            self.pending_auto_sub = Some((sub, "fichier à côté de la vidéo".into()));
         }
     }
 
     fn begin_stream(&mut self, ctx: &egui::Context, anime: CatalogAnime, episode: u32) {
         if self.mpv.is_none() {
-            self.show_toast("Install libmpv-2.dll first to play videos.");
+            self.show_toast("Installe d'abord libmpv-2.dll pour lire des vidéos.");
             return;
         }
         if self.stream.is_loading() {
-            self.show_toast("A stream is already starting…");
+            self.show_toast("Un épisode est déjà en cours de chargement…");
             return;
         }
         self.record_watch_progress();
@@ -613,7 +613,7 @@ impl MirukanaApp {
                 self.quick_sync_tries = 0;
                 self.current_sub_path = None;
                 self.jp_track = SubtitleTrack {
-                    title: "Japanese Subtitles".to_string(),
+                    title: "Sous-titres japonais".to_string(),
                     cues: Vec::new(),
                     offset_sec: 0.0,
                     is_demo: false,
@@ -623,7 +623,7 @@ impl MirukanaApp {
                 self.active_word = None;
                 self.last_auto_paused_cue = None;
             }
-            Err(e) => self.show_toast(format!("Failed to open stream: {e}")),
+            Err(e) => self.show_toast(format!("Impossible d'ouvrir le flux : {e}")),
         }
     }
 
@@ -666,16 +666,16 @@ impl MirukanaApp {
                 self.load_sub_file(synced.unwrap_or(path));
                 self.sub_source = source.clone();
                 if used_synced {
-                    self.sync_status = "your earlier sync".into();
+                    self.sync_status = "ton ancien décalage".into();
                     self.quick_sync_done_for = Some(key.clone());
-                    self.show_toast(format!("Japanese subtitles loaded from {source} (your earlier sync restored)"));
+                    self.show_toast(format!("Sous-titres japonais chargés ({source}) — ton ancien décalage est restauré"));
                 } else {
                     if let Some(off) = self.settings.sub_offsets.get(&key).copied() {
                         self.jp_track.offset_sec = off;
-                        self.sync_status = "remembered offset".into();
+                        self.sync_status = "décalage mémorisé".into();
                         self.quick_sync_done_for = Some(key.clone());
                     }
-                    self.show_toast(format!("Japanese subtitles loaded from {source}"));
+                    self.show_toast(format!("Sous-titres japonais chargés ({source})"));
                 }
             }
         }
@@ -794,7 +794,7 @@ impl MirukanaApp {
                     self.refsync.track_id = Some(id);
                     self.refsync.next_check_at = 300;
                     if self.sync_status.is_empty() {
-                        self.sync_status = "checking against the video's own subtitles…".into();
+                        self.sync_status = "vérification avec les sous-titres de la vidéo…".into();
                     }
                 }
                 None => {
@@ -842,15 +842,15 @@ impl MirukanaApp {
             120.0,
         );
         match est {
-            Some(e) if self.consider_shift(&e, "the video's own track", 4.5) => {
+            Some(e) if self.consider_shift(&e, "la piste de la vidéo", 4.5) => {
                 self.refsync.done = true;
                 self.quick_sync_done_for = Some(key);
             }
             _ => {
                 if self.refsync.attempts >= 6 {
                     self.refsync.gave_up = true;
-                    if self.sync_status.starts_with("checking") {
-                        self.sync_status = "video track check inconclusive".into();
+                    if self.sync_status.starts_with("vérification") {
+                        self.sync_status = "vérification non concluante".into();
                     }
                 }
             }
@@ -864,7 +864,7 @@ impl MirukanaApp {
             return false;
         }
         if est.shift_sec.abs() < 0.3 {
-            self.sync_status = format!("checked against {label}: in sync");
+            self.sync_status = format!("vérifié avec {label} : synchronisé");
             return true;
         }
         // must clearly beat "leave it where it is"
@@ -886,8 +886,8 @@ impl MirukanaApp {
         }
         self.jp_track.offset_sec += est.shift_sec;
         self.line_cache.clear();
-        self.show_toast(format!("Subtitles aligned on {label} ({:+.1} s) — More ▸ Reset sync to undo", est.shift_sec));
-        self.sync_status = format!("aligned on {label} ({:+.1} s)", est.shift_sec);
+        self.show_toast(format!("Sous-titres alignés sur {label} ({:+.1} s) — Sous-titres ▸ Avancé pour annuler", est.shift_sec));
+        self.sync_status = format!("aligné sur {label} ({:+.1} s)", est.shift_sec);
         true
     }
 
@@ -899,8 +899,8 @@ impl MirukanaApp {
         }
         self.quick_sync_done_for = self.current_media_key.clone();
         self.refsync.done = true;
-        self.sync_status = "automatic sync reset".into();
-        self.show_toast("Subtitle sync reset");
+        self.sync_status = "synchronisation annulée".into();
+        self.show_toast("Synchronisation des sous-titres annulée");
     }
 
     fn finish_preroll(&mut self) {
@@ -940,14 +940,14 @@ impl MirukanaApp {
             self.quick_sync_rx = None;
             let key = self.current_media_key.clone().unwrap_or_default();
             match res {
-                Ok(est) if self.consider_shift(&est, "the audio", 4.0) => {
+                Ok(est) if self.consider_shift(&est, "l'audio", 4.0) => {
                     self.quick_sync_done_for = Some(key);
                 }
                 Ok(_) | Err(_) => {
                     // not conclusive (music, silence, few lines): try again later in the episode
                     self.quick_sync_tries += 1;
                     self.quick_sync_next_try = self.current_time() + 45.0;
-                    self.sync_status = format!("audio check inconclusive ({}/4)", self.quick_sync_tries);
+                    self.sync_status = format!("vérification audio non concluante ({}/4)", self.quick_sync_tries);
                     if self.quick_sync_tries >= 4 {
                         self.quick_sync_done_for = Some(key);
                     }
@@ -1050,11 +1050,11 @@ impl MirukanaApp {
                 }
             }
             let how = match self.classic.source {
-                ClassicSource::Embedded => "from the video",
-                ClassicSource::Fetching => "from the torrent",
-                _ => "translated automatically",
+                ClassicSource::Embedded => "depuis la vidéo",
+                ClassicSource::Fetching => "depuis le torrent",
+                _ => "traduit automatiquement",
             };
-            self.show_toast(format!("Subtitles: {} ({how})", lang.label().split(" (").next().unwrap_or("")));
+            self.show_toast(format!("Sous-titres : {} ({how})", lang.label().split(" (").next().unwrap_or("")));
         }
 
         // Machine translation: current Japanese line now, the next ones in advance.
@@ -1102,8 +1102,8 @@ impl MirukanaApp {
             mpv.set_secondary_sub_track(embedded);
         }
         self.trans_track = TransTrack { resolved_for: Some((key, code)), embedded };
-        let how = if embedded.is_some() { "track of the video" } else { "automatic translation" };
-        self.show_toast(format!("Translation line: {} ({how})", lang.label().split(" (").next().unwrap_or("")));
+        let how = if embedded.is_some() { "piste de la vidéo" } else { "traduction automatique" };
+        self.show_toast(format!("Ligne de traduction : {} ({how})", lang.label().split(" (").next().unwrap_or("")));
     }
 
     /// What to show on the translation line for the Japanese line `text` (shown at the playhead).
@@ -1186,7 +1186,7 @@ impl MirukanaApp {
             Ok(track) => {
                 let count = track.cues.len();
                 if count == 0 {
-                    self.show_toast("No subtitle lines found in this file.");
+                    self.show_toast("Aucune réplique trouvée dans ce fichier.");
                     return;
                 }
                 self.jp_track = track;
@@ -1197,9 +1197,9 @@ impl MirukanaApp {
                     mpv.set_primary_sub_track(None);
                 }
                 self.line_cache.clear();
-                self.show_toast(format!("Japanese subtitles loaded ({count} lines)"));
+                self.show_toast(format!("Sous-titres japonais chargés ({count} répliques)"));
             }
-            Err(e) => self.show_toast(format!("Failed to read subtitle file: {e}")),
+            Err(e) => self.show_toast(format!("Lecture du fichier de sous-titres impossible : {e}")),
         }
     }
 
@@ -1214,7 +1214,7 @@ impl MirukanaApp {
 
         let (tx, rx) = mpsc::channel();
         self.transcribe_rx = Some(rx);
-        self.transcribe_status = Some(("Preparing Whisper engine...".to_string(), 0));
+        self.transcribe_status = Some(("Préparation de Whisper…".to_string(), 0));
 
         let whisper_dir = self.paths.whisper_dir();
         let model_choice = self.settings.whisper_model;
@@ -1248,17 +1248,17 @@ impl MirukanaApp {
             return;
         }
         let Some(video_path) = self.current_video_path.clone() else {
-            self.show_toast("Open a video first to sync its subtitles.");
+            self.show_toast("Ouvre d'abord une vidéo pour synchroniser ses sous-titres.");
             return;
         };
         if self.jp_track.cues.is_empty() {
-            self.show_toast("No subtitles loaded to sync.");
+            self.show_toast("Aucun sous-titre à synchroniser.");
             return;
         }
 
         let (tx, rx) = mpsc::channel();
         self.alass_rx = Some(rx);
-        self.show_toast("⚡ Analyzing speech & auto-syncing subtitles (alass)...");
+        self.show_toast("⚡ Analyse de la parole et synchronisation (alass)…");
 
         let mut track_clone = self.jp_track.clone();
         let sub_path = self.current_sub_path.clone();
@@ -1306,7 +1306,7 @@ impl MirukanaApp {
         if self.online_catalog.is_empty() && self.online_rx.is_none() {
             let (tx, rx) = mpsc::channel();
             self.online_rx = Some(rx);
-            self.online_busy = Some("Loading Kitsunekko catalog...".to_string());
+            self.online_busy = Some("Chargement du catalogue Kitsunekko…".to_string());
             let cache_path = self.paths.kitsunekko_cache_path();
             let egui_ctx = ctx.clone();
             thread::spawn(move || {
@@ -1323,7 +1323,7 @@ impl MirukanaApp {
         }
         let (tx, rx) = mpsc::channel();
         self.anki_sync_rx = Some(rx);
-        self.show_toast("🔄 Importing known vocabulary from Anki...");
+        self.show_toast("🔄 Import du vocabulaire connu depuis Anki…");
 
         let addr = self.anki_cfg.addr.clone();
         let db_path = self.paths.db_path();
@@ -1398,7 +1398,7 @@ impl MirukanaApp {
         }
         let (tx, rx) = mpsc::channel();
         self.dll_install_rx = Some(rx);
-        self.show_toast("Downloading libmpv-2.dll...");
+        self.show_toast("Téléchargement de libmpv-2.dll…");
 
         thread::spawn(move || {
             let script = PathBuf::from("scripts/setup-libmpv.ps1");
@@ -1414,7 +1414,7 @@ impl MirukanaApp {
 
             match status {
                 Ok(out) if out.status.success() => {
-                    let _ = tx.send(Ok("libmpv-2.dll installed successfully!".to_string()));
+                    let _ = tx.send(Ok("libmpv-2.dll installé !".to_string()));
                 }
                 Ok(out) => {
                     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
@@ -1467,11 +1467,11 @@ impl MirukanaApp {
             self.settings.auto_pause_line_end = !self.settings.auto_pause_line_end;
             self.save_settings();
             let state = if self.settings.auto_pause_line_end {
-                "enabled"
+                "activée"
             } else {
-                "disabled"
+                "désactivée"
             };
-            self.show_toast(format!("Auto-Pause at end of line {state}"));
+            self.show_toast(format!("Pause en fin de réplique {state}"));
         }
         if ctx.input(|i| i.key_pressed(Key::Z)) {
             self.zoom_fill = !self.zoom_fill;
@@ -1479,9 +1479,9 @@ impl MirukanaApp {
                 mpv.set_panscan(if self.zoom_fill { 1.0 } else { 0.0 });
             }
             self.show_toast(if self.zoom_fill {
-                "Zoom fill enabled (Z)"
+                "Image agrandie pour remplir l'écran (Z)"
             } else {
-                "Original aspect ratio restored (Z)"
+                "Format d'origine rétabli (Z)"
             });
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
@@ -1562,10 +1562,10 @@ impl MirukanaApp {
                         self.db = reopened;
                     }
                     self.show_toast(format!(
-                        "Dictionary ready: {words} entries + {kanji} Kanji!"
+                        "Dictionnaire prêt : {words} entrées + {kanji} kanji !"
                     ));
                 }
-                Err(e) => self.show_toast(format!("JMdict import failed: {e}")),
+                Err(e) => self.show_toast(format!("Import de JMdict impossible : {e}")),
             }
         }
 
@@ -1581,10 +1581,10 @@ impl MirukanaApp {
                     }
                     self.invalidate_scores();
                     self.show_toast(format!(
-                        "🔄 Anki synced: {k} known words + {l} learning!"
+                        "🔄 Anki synchronisé : {k} mots connus + {l} en cours !"
                     ));
                 }
-                Err(e) => self.show_toast(format!("Anki sync error: {e}")),
+                Err(e) => self.show_toast(format!("Erreur de synchronisation Anki : {e}")),
             }
         }
 
@@ -1603,13 +1603,13 @@ impl MirukanaApp {
                     self.online_catalog = dirs;
                 }
                 OnlineSubEvent::Catalog(Err(e)) => {
-                    self.show_toast(format!("Kitsunekko unavailable: {e}"));
+                    self.show_toast(format!("Kitsunekko indisponible : {e}"));
                 }
                 OnlineSubEvent::Files { title, res } => {
                     self.online_selected_dir_title = title;
                     match res {
                         Ok(files) => self.online_files = files,
-                        Err(e) => self.show_toast(format!("Error loading files: {e}")),
+                        Err(e) => self.show_toast(format!("Erreur de chargement des fichiers : {e}")),
                     }
                 }
                 OnlineSubEvent::Downloaded(Ok(paths)) => {
@@ -1617,12 +1617,12 @@ impl MirukanaApp {
                         downloaded_sub = Some(first);
                     }
                     self.show_toast(format!(
-                        "✓ Downloaded {} subtitle file(s)!",
+                        "✓ {} fichier(s) de sous-titres téléchargé(s) !",
                         paths.len()
                     ));
                 }
                 OnlineSubEvent::Downloaded(Err(e)) => {
-                    self.show_toast(format!("Download failed: {e}"));
+                    self.show_toast(format!("Téléchargement impossible : {e}"));
                 }
             }
         }
@@ -1652,17 +1652,17 @@ impl MirukanaApp {
                             self.settings.sub_offsets.remove(&key);
                             self.quick_sync_done_for = Some(key);
                             self.refsync.done = true;
-                            self.sync_status = "deep sync".into();
+                            self.sync_status = "synchronisation profonde".into();
                             self.save_settings();
                         }
                         self.current_sub_path = Some(sp);
                     }
                     self.line_cache.clear();
                     self.show_toast(format!(
-                        "⚡ Subtitles synced (median offset: {median_shift:+.1}s)!"
+                        "⚡ Sous-titres synchronisés (décalage médian : {median_shift:+.1} s) !"
                     ));
                 }
-                Err(e) => self.show_toast(format!("Auto-sync failed: {e}")),
+                Err(e) => self.show_toast(format!("Synchronisation automatique impossible : {e}")),
             }
         }
 
@@ -1678,7 +1678,7 @@ impl MirukanaApp {
                     }
                     TranscribeEvent::Progress { pct, out_srt } => {
                         self.transcribe_status =
-                            Some((format!("Transcribing JP audio ({pct}%)..."), pct));
+                            Some((format!("Transcription de l'audio japonais ({pct} %)…"), pct));
                         live_srt_reload = Some(out_srt);
                     }
                     TranscribeEvent::Finished(res) => finished_srt = Some(res),
@@ -1699,11 +1699,11 @@ impl MirukanaApp {
             match res {
                 Ok(srt_path) => {
                     self.load_sub_file(srt_path);
-                    self.show_toast("Japanese transcription finished and saved (.ja.srt)!");
+                    self.show_toast("Transcription japonaise terminée et enregistrée (.ja.srt) !");
                 }
                 Err(e) => {
                     let short: String = e.chars().take(160).collect();
-                    self.show_toast(format!("Whisper error: {short}"));
+                    self.show_toast(format!("Erreur Whisper : {short}"));
                 }
             }
         }
@@ -1718,7 +1718,7 @@ impl MirukanaApp {
                     self.show_toast(msg);
                     self.try_init_mpv(ctx, frame);
                 }
-                Err(err) => self.show_toast(format!("libmpv download failed: {err}")),
+                Err(err) => self.show_toast(format!("Téléchargement de libmpv impossible : {err}")),
             }
         }
 
@@ -1744,7 +1744,7 @@ impl MirukanaApp {
             {
                 mpv.seek_absolute(resume_pos);
                 self.pending_resume_seek_sec = None;
-                self.show_toast(format!("▶ Resuming at {}", format_time(resume_pos)));
+                self.show_toast(format!("▶ Reprise à {}", format_time(resume_pos)));
             }
 
             if !self.is_paused() {
@@ -1889,7 +1889,7 @@ impl MirukanaApp {
 
             if no_jp_notice {
                 self.show_toast(
-                    "No Japanese subtitles embedded in this stream: searching online automatically…",
+                    "Pas de sous-titres japonais dans ce flux : recherche en ligne automatique…",
                 );
             }
         }
@@ -1925,8 +1925,8 @@ impl MirukanaApp {
             ui.spacing_mut().item_spacing.x = 10.0;
 
             if ui
-                .add(Button::new(RichText::new("‹  Browse").strong()).corner_radius(CornerRadius::same(16)))
-                .on_hover_text("Back to the catalog")
+                .add(Button::new(RichText::new("‹  Parcourir").strong()).corner_radius(CornerRadius::same(16)))
+                .on_hover_text("Retour au catalogue")
                 .clicked()
             {
                 go_browse = true;
@@ -1944,7 +1944,7 @@ impl MirukanaApp {
             }
             if self.settings.sub_lang.is_japanese() && self.jp_track.is_external && !self.sub_source.is_empty() {
                 let off = self.jp_track.offset_sec;
-                let mut label = format!("JP subs: {}", self.sub_source);
+                let mut label = format!("Sous-titres JP : {}", self.sub_source);
                 if off.abs() >= 0.05 {
                     label.push_str(&format!(" · {off:+.1} s"));
                 }
@@ -1956,69 +1956,62 @@ impl MirukanaApp {
 
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 if ui
-                    .button(if is_fs { "Exit fullscreen" } else { "Fullscreen" })
-                    .on_hover_text("F11 or double-click the video")
+                    .button(if is_fs { "Quitter le plein écran" } else { "Plein écran" })
+                    .on_hover_text("F11 ou double-clic sur la vidéo")
                     .clicked()
                 {
                     self.toggle_fullscreen(&ctx);
                 }
 
-                ui.menu_button("More  ▾", |ui| {
-                    ui.set_min_width(230.0);
-                    ui.label(RichText::new("Subtitles").size(12.0).color(TEXT_MUTED));
-                    if ui.button("Search online (Jimaku / Kitsunekko)").clicked() {
-                        open_online = true;
-                        ui.close();
-                    }
-                    if self.current_video_path.is_some() {
-                        let transcribing = self.transcribe_rx.is_some();
-                        if ui
-                            .add_enabled(
-                                !transcribing,
-                                Button::new(if transcribing { "Whisper is running…" } else { "Generate with Whisper (offline)" }),
-                            )
-                            .clicked()
-                        {
-                            start_whisper = true;
-                            ui.close();
-                        }
-                        if self.jp_track.is_external
-                            && !self.jp_track.cues.is_empty()
-                            && ui
-                                .add_enabled(!self.sync_requested, Button::new("Auto-align subtitles (listens to the audio)"))
-                                .clicked()
-                        {
-                            self.sync_requested = true;
-                            self.quick_sync_tries = 0;
-                            self.quick_sync_done_for = None;
-                            self.refsync = RefSync::default();
-                            self.show_toast("Aligning the subtitles on the audio… (a shift is only applied when it is reliable)");
-                            ui.close();
-                        }
-                        if !self.jp_track.cues.is_empty()
-                            && ui
-                                .add_enabled(self.alass_rx.is_none(), Button::new("Deep sync (whole episode, slower)"))
-                                .clicked()
-                        {
-                            start_sync = true;
-                            ui.close();
-                        }
-                    }
-                    if self.sync_original_offset.is_some() && ui.button("Reset automatic sync").clicked() {
-                        reset_sync = true;
-                        ui.close();
-                    }
-                    if !self.tracks.is_empty() && ui.button("Audio / subtitle tracks").clicked() {
-                        self.show_tracks_modal = !self.show_tracks_modal;
-                        ui.close();
-                    }
-                    ui.separator();
-                    ui.label(RichText::new("Reading").size(12.0).color(TEXT_MUTED));
-                    if ui.checkbox(&mut self.settings.show_furigana, "Furigana (F)").changed() {
+                ui.menu_button("Réglages  ▾", |ui| {
+                    ui.set_min_width(300.0);
+                    ui.label(RichText::new("Lecture").size(12.0).color(TEXT_MUTED));
+                    if ui
+                        .checkbox(&mut self.settings.pause_on_word_hover, "Pause quand je survole un mot")
+                        .on_hover_text("La vidéo se met en pause dès que la souris touche un mot du sous-titre, et reprend quand elle le quitte.")
+                        .changed()
+                    {
                         settings_dirty = true;
                     }
                     if ui
-                        .checkbox(&mut self.settings.show_translation, "Translation line (bottom of the picture)")
+                        .checkbox(&mut self.settings.auto_pause_line_end, "Pause à la fin de chaque réplique (P)")
+                        .on_hover_text("Pratique pour réécouter ou chercher les mots un par un.")
+                        .changed()
+                    {
+                        settings_dirty = true;
+                    }
+                    ui.separator();
+                    ui.label(RichText::new("Sous-titres").size(12.0).color(TEXT_MUTED));
+                    if ui
+                        .checkbox(&mut self.settings.show_furigana, "Furigana (F)")
+                        .on_hover_text("Affiche la lecture en kana au-dessus des kanji (dans le panneau de transcription et la fenêtre d'un mot).")
+                        .changed()
+                    {
+                        settings_dirty = true;
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label("Taille").on_hover_text("Taille du texte des sous-titres japonais.");
+                        ui.spacing_mut().slider_width = 110.0;
+                        if ui
+                            .add_enabled(!self.settings.original_sub_style, egui::Slider::new(&mut self.settings.subtitle_scale, 0.7..=1.6).show_value(false))
+                            .on_hover_text("Sans effet quand « style d'origine » est coché.")
+                            .changed()
+                        {
+                            settings_dirty = true;
+                        }
+                    });
+                    if ui
+                        .checkbox(&mut self.settings.original_sub_style, "Style d'origine du fichier")
+                        .on_hover_text("Décoché : un seul look sobre pour tous les fichiers (texte fin, taille modérée).\nCoché : le style du fichier, souvent gros et gras.")
+                        .changed()
+                    {
+                        settings_dirty = true;
+                    }
+                    ui.separator();
+                    ui.label(RichText::new("Traduction").size(12.0).color(TEXT_MUTED));
+                    if ui
+                        .checkbox(&mut self.settings.show_translation, "Ligne de traduction en bas de l'image")
+                        .on_hover_text("Affiche la traduction sous le sous-titre japonais : la piste de la release si elle existe, sinon une traduction automatique.")
                         .changed()
                     {
                         settings_dirty = true;
@@ -2028,36 +2021,19 @@ impl MirukanaApp {
                         }
                     }
                     if self.settings.show_translation
-                        && ui.checkbox(&mut self.settings.translation_hover_only, "Only show it when I hover the subtitle").changed()
+                        && ui
+                            .checkbox(&mut self.settings.translation_hover_only, "Seulement quand je survole le sous-titre")
+                            .on_hover_text("La traduction reste cachée tant que la souris n'est pas sur le sous-titre : l'image reste propre.")
+                            .changed()
                     {
                         settings_dirty = true;
                     }
-                    if ui.checkbox(&mut self.settings.auto_pause_line_end, "Auto-pause at line end (P)").changed() {
-                        settings_dirty = true;
-                    }
-                    if ui.checkbox(&mut self.settings.pause_on_word_hover, "Pause when hovering a word").changed() {
-                        settings_dirty = true;
-                    }
-                    ui.horizontal(|ui| {
-                        ui.label("Subtitle size");
-                        ui.spacing_mut().slider_width = 90.0;
-                        if ui
-                            .add(egui::Slider::new(&mut self.settings.subtitle_scale, 0.7..=1.6).show_value(false))
-                            .changed()
-                        {
-                            settings_dirty = true;
-                        }
-                    });
                     ui.horizontal(|ui| {
                         // Plain buttons: a drop-down opened inside a menu is a separate popup, so the first click closed the
                         // whole menu and the language could never be changed.
-                        ui.label("Dictionary & translation");
+                        ui.label("Langue du dictionnaire").on_hover_text("Langue des définitions et de la traduction automatique.");
                         for lang in DictLanguage::ALL {
-                            if ui
-                                .selectable_label(self.settings.dict_language == lang, lang.short_label())
-                                .on_hover_text(lang.label())
-                                .clicked()
-                            {
+                            if ui.selectable_label(self.settings.dict_language == lang, lang.short_label()).on_hover_text(lang.label()).clicked() {
                                 self.settings.dict_language = lang;
                                 self.trans_track = TransTrack::default();
                                 settings_dirty = true;
@@ -2065,19 +2041,23 @@ impl MirukanaApp {
                         }
                     });
                     ui.separator();
-                    if ui.checkbox(&mut self.show_transcript, "Transcript panel").changed() {
+                    if ui
+                        .checkbox(&mut self.show_transcript, "Panneau de transcription")
+                        .on_hover_text("La liste de toutes les répliques, à droite de la vidéo.")
+                        .changed()
+                    {
                         ui.close();
                     }
-                    if ui.button("Anki settings").clicked() {
+                    if ui.button("Réglages Anki…").on_hover_text("Paquet, type de note et champs utilisés pour créer les cartes.").clicked() {
                         self.show_anki_modal = !self.show_anki_modal;
                         ui.close();
                     }
                     let dict_count = self.db.dict_entry_count();
                     ui.label(
                         RichText::new(if dict_count > 1000 {
-                            format!("Dictionary: {}k entries", dict_count / 1000)
+                            format!("Dictionnaire : {} k entrées", dict_count / 1000)
                         } else {
-                            "Dictionary is indexing…".to_string()
+                            "Dictionnaire en cours d'indexation…".to_string()
                         })
                         .size(11.5)
                         .color(TEXT_MUTED),
@@ -2085,32 +2065,99 @@ impl MirukanaApp {
                 });
 
                 let mut lang_changed = false;
-                ComboBox::from_id_salt("sub_lang_box")
-                    .selected_text(format!("Subs: {}", self.settings.sub_lang.short()))
-                    .width(86.0)
-                    .show_ui(ui, |ui| {
-                        for l in SubLang::ALL {
-                            if ui.selectable_label(self.settings.sub_lang == l, l.label()).clicked() {
+                ui.menu_button("Sous-titres  ▾", |ui| {
+                    ui.set_min_width(260.0);
+                    ui.label(RichText::new("Langue affichée").size(12.0).color(TEXT_MUTED));
+                    ui.horizontal(|ui| {
+                        // Inline buttons (a combo box inside a menu closes the menu on the first click)
+                        let mut choices = vec![(SubLang::Japanese, "Japonais"), (SubLang::French, "Français"), (SubLang::English, "Anglais")];
+                        if !choices.iter().any(|(l, _)| *l == self.settings.sub_lang) {
+                            choices.push((self.settings.sub_lang, self.settings.sub_lang.short()));
+                        }
+                        for (l, name) in choices {
+                            let tip = if l.is_japanese() {
+                                "Sous-titres japonais cliquables : dictionnaire, furigana et cartes Anki."
+                            } else {
+                                "Sous-titres classiques, sans dictionnaire."
+                            };
+                            if ui.selectable_label(self.settings.sub_lang == l, name).on_hover_text(tip).clicked() {
                                 self.settings.sub_lang = l;
                                 lang_changed = true;
                             }
                         }
                     });
+                    ui.separator();
+                    if self.stream.now.is_some()
+                        && ui
+                            .button("Chercher à nouveau les sous-titres japonais")
+                            .on_hover_text("Relance la recherche : torrent, Jimaku, AJATT, Kitsunekko.")
+                            .clicked()
+                    {
+                        retry_subs = true;
+                        ui.close();
+                    }
+                    if ui.button("Chercher en ligne…").on_hover_text("Choisir un fichier parmi Jimaku et Kitsunekko.").clicked() {
+                        open_online = true;
+                        ui.close();
+                    }
+                    if !self.tracks.is_empty() && ui.button("Pistes audio et sous-titres…").on_hover_text("Choisir la piste audio ou une piste de sous-titres intégrée à la vidéo.").clicked() {
+                        self.show_tracks_modal = !self.show_tracks_modal;
+                        ui.close();
+                    }
+                    if self.current_video_path.is_some() {
+                        ui.separator();
+                        ui.menu_button("Avancé", |ui| {
+                            let transcribing = self.transcribe_rx.is_some();
+                            if ui
+                                .add_enabled(!transcribing, Button::new(if transcribing { "Whisper en cours…" } else { "Générer avec Whisper (hors ligne)" }))
+                                .on_hover_text("Transcrit l'audio en japonais sur ton ordinateur quand aucun sous-titre n'existe. Lent.")
+                                .clicked()
+                            {
+                                start_whisper = true;
+                                ui.close();
+                            }
+                            if self.jp_track.is_external
+                                && !self.jp_track.cues.is_empty()
+                                && ui
+                                    .add_enabled(!self.sync_requested, Button::new("Aligner sur l'audio"))
+                                    .on_hover_text("Écoute l'audio pour recaler les sous-titres. Le décalage n'est appliqué que s'il est fiable.")
+                                    .clicked()
+                            {
+                                self.sync_requested = true;
+                                self.quick_sync_tries = 0;
+                                self.quick_sync_done_for = None;
+                                self.refsync = RefSync::default();
+                                self.show_toast("Alignement des sous-titres sur l'audio… (appliqué seulement s'il est fiable)");
+                                ui.close();
+                            }
+                            if !self.jp_track.cues.is_empty()
+                                && ui
+                                    .add_enabled(self.alass_rx.is_none(), Button::new("Synchronisation profonde (épisode entier)"))
+                                    .on_hover_text("Plus lent, mais corrige aussi les décalages qui changent au fil de l'épisode.")
+                                    .clicked()
+                            {
+                                start_sync = true;
+                                ui.close();
+                            }
+                            if self.sync_original_offset.is_some()
+                                && ui.button("Annuler la synchronisation automatique").on_hover_text("Revient au décalage d'origine.").clicked()
+                            {
+                                reset_sync = true;
+                                ui.close();
+                            }
+                        });
+                    }
+                });
                 if lang_changed {
                     settings_dirty = true;
                     self.classic.resolved_for = None;
                     if self.settings.sub_lang.is_japanese() {
-                        self.show_toast("Subtitles: 日本語 (dictionary, furigana & Anki)");
+                        self.show_toast("Sous-titres : 日本語 (dictionnaire, furigana et Anki)");
                     }
                 }
 
-                if self.stream.now.is_some() {
-                    if ui.button("Find JP subs").on_hover_text("Search Japanese subtitles again (torrent → Jimaku → AJATT → Kitsunekko)").clicked() {
-                        retry_subs = true;
-                    }
-                    if ui.button("Sources").on_hover_text("Choose another torrent release for this episode").clicked() {
-                        self.stream.show_sources = true;
-                    }
+                if self.stream.now.is_some() && ui.button("Sources").on_hover_text("Choisir une autre release torrent pour cet épisode").clicked() {
+                    self.stream.show_sources = true;
                 }
             });
         });
@@ -2136,7 +2183,7 @@ impl MirukanaApp {
         if retry_subs {
             let key = self.settings.jimaku_api_key.clone();
             self.stream.retry_subtitles(&ctx, &key);
-            self.show_toast("Searching Japanese subtitles…");
+            self.show_toast("Recherche des sous-titres japonais…");
         }
     }
 
@@ -2163,7 +2210,7 @@ impl MirukanaApp {
 
                 if ui
                     .button(
-                        RichText::new(if paused { "▶ Play" } else { "⏸ Pause" })
+                        RichText::new(if paused { "▶ Lecture" } else { "⏸ Pause" })
                             .strong(),
                     )
                     .on_hover_text("Space")
@@ -2172,13 +2219,13 @@ impl MirukanaApp {
                     self.toggle_pause();
                 }
 
-                if ui.button("⏮ Prev (A)").clicked()
+                if ui.button("⏮ Précédent (A)").clicked()
                     && let Some(idx) = self.jp_track.prev_index_at(now)
                 {
                     self.jump_to_cue(idx);
                 }
 
-                if ui.button("🔁 Replay (S)").clicked()
+                if ui.button("🔁 Réécouter (S)").clicked()
                     && let Some(idx) = self
                         .jp_track
                         .active_index_at(now)
@@ -2187,7 +2234,7 @@ impl MirukanaApp {
                     self.jump_to_cue(idx);
                 }
 
-                if ui.button("⏭ Next (D)").clicked()
+                if ui.button("⏭ Suivant (D)").clicked()
                     && let Some(idx) = self.jp_track.next_index_at(now)
                 {
                     self.jump_to_cue(idx);
@@ -2195,8 +2242,8 @@ impl MirukanaApp {
 
                 if let Some(next) = next_ep
                     && ui
-                        .button(RichText::new("⏭ Next Ep.").color(ACCENT_GREEN))
-                        .on_hover_text("Stream the next episode")
+                        .button(RichText::new("⏭ Épisode suivant").color(ACCENT_GREEN))
+                        .on_hover_text("Lancer l'épisode suivant")
                         .clicked()
                 {
                     self.pending_play = Some(next);
@@ -2220,7 +2267,7 @@ impl MirukanaApp {
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .button(if is_fs { "🗗" } else { "⛶" })
-                        .on_hover_text("Fullscreen (F11 / Double-click)")
+                        .on_hover_text("Plein écran (F11 ou double-clic)")
                         .clicked()
                     {
                         self.toggle_fullscreen(&ctx);
@@ -2228,15 +2275,15 @@ impl MirukanaApp {
 
                     ui.separator();
 
-                    if ui.small_button("+0.2s").clicked() {
+                    if ui.small_button("+0,2 s").on_hover_text("Les sous-titres apparaissent plus tard").clicked() {
                         self.jp_track.offset_sec += 0.2;
                     }
                     ui.label(
-                        RichText::new(format!("Sync {:+.1}s", self.jp_track.offset_sec))
+                        RichText::new(format!("Décalage {:+.1} s", self.jp_track.offset_sec))
                             .size(12.0)
                             .color(TEXT_MUTED),
                     );
-                    if ui.small_button("-0.2s").clicked() {
+                    if ui.small_button("−0,2 s").on_hover_text("Les sous-titres apparaissent plus tôt").clicked() {
                         self.jp_track.offset_sec -= 0.2;
                     }
 
@@ -2361,12 +2408,12 @@ impl MirukanaApp {
                             }
 
                             if let Some(np) = next_ep
-                                && ui.button("⏭ Next Ep.").clicked()
+                                && ui.button("⏭ Épisode suivant").clicked()
                             {
                                 load_next = Some(np);
                             }
 
-                            if ui.button("🗗 Exit FS").clicked() {
+                            if ui.button("🗗 Quitter le plein écran").clicked() {
                                 quit_fs = true;
                             }
                         });
@@ -2384,7 +2431,7 @@ impl MirukanaApp {
     fn render_transcript_sidebar(&mut self, ui: &mut Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("📜 Transcript (JP)").strong().size(15.0));
+            ui.label(RichText::new("📜 Transcription (JP)").strong().size(15.0));
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 ui.checkbox(&mut self.filter_i_plus_one_only, "✨ i+1");
             });
@@ -2401,7 +2448,7 @@ impl MirukanaApp {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(format!("Coverage: {pct:.0}%"))
+                            RichText::new(format!("Compréhension : {pct:.0} %"))
                                 .size(12.5)
                                 .strong()
                                 .color(if pct >= 85.0 {
@@ -2413,7 +2460,7 @@ impl MirukanaApp {
                         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                             ui.label(
                                 RichText::new(format!(
-                                    "✨ {} i+1 • {} unknown",
+                                    "✨ {} i+1 • {} inconnus",
                                     cov.i_plus_one_cues, cov.unique_unknown
                                 ))
                                 .size(11.5)
@@ -2427,7 +2474,7 @@ impl MirukanaApp {
         ui.add_space(4.0);
         ui.add(
             egui::TextEdit::singleline(&mut self.transcript_search)
-                .hint_text("🔍 Search Japanese lines...")
+                .hint_text("🔍 Chercher une réplique…")
                 .desired_width(f32::INFINITY),
         );
         ui.separator();
@@ -2435,7 +2482,7 @@ impl MirukanaApp {
         if self.jp_track.cues.is_empty() && self.current_video_path.is_some() {
             ui.label(
                 RichText::new(
-                    "No active Japanese subtitles.\n\n• \"🎙 Generate JP\": standalone offline AI transcription.\n• \"🔍 Online Subs\": download from Kitsunekko.\n• \"📝 Load Subs\": open a local .srt/.ass file.",
+                    "Pas de sous-titres japonais pour l'instant.\n\nOuvre le menu « Sous-titres » : chercher en ligne, ou générer avec Whisper dans « Avancé ».",
                 )
                 .size(12.5)
                 .color(TEXT_MUTED),
@@ -2590,7 +2637,7 @@ impl MirukanaApp {
                 mpv.set_volume(self.settings.volume);
             }
             self.save_settings();
-            self.show_toast(format!("🔊 Volume: {:.0}%", self.settings.volume));
+            self.show_toast(format!("🔊 Volume : {:.0} %", self.settings.volume));
         }
 
         if self.is_fullscreen(&ctx)
@@ -2633,15 +2680,15 @@ impl MirukanaApp {
                                 ui.spinner();
                                 ui.add_space(8.0);
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new("Preparing subtitles…").size(17.0).strong().color(Color32::WHITE));
+                                    ui.label(RichText::new("Préparation des sous-titres…").size(17.0).strong().color(Color32::WHITE));
                                     ui.label(
-                                        RichText::new("Finding and aligning the Japanese subtitles before the first line")
+                                        RichText::new("Recherche et alignement des sous-titres japonais avant la première réplique")
                                             .size(12.5)
                                             .color(Color32::from_gray(190)),
                                     );
                                 });
                                 ui.add_space(14.0);
-                                if ui.button("Skip").clicked() {
+                                if ui.button("Passer").clicked() {
                                     skip = true;
                                 }
                             });
@@ -2727,7 +2774,7 @@ impl MirukanaApp {
                                 );
                                 ui.label(
                                     RichText::new(
-                                        "Japanese subtitles will appear live as soon as the first lines are transcribed...",
+                                        "Les sous-titres japonais apparaîtront dès que les premières répliques seront transcrites…",
                                     )
                                     .size(12.0)
                                     .color(TEXT_MUTED),
@@ -2735,7 +2782,7 @@ impl MirukanaApp {
                             } else {
                                 ui.label(
                                     RichText::new(
-                                        "No Japanese subtitle track found in this video file.",
+                                        "Aucune piste de sous-titres japonais dans cette vidéo.",
                                     )
                                     .size(13.5)
                                     .color(TEXT_MAIN),
@@ -2766,7 +2813,7 @@ impl MirukanaApp {
                                     if ui
                                         .add(
                                             Button::new(
-                                                RichText::new("🎙 Generate JP (Whisper)")
+                                                RichText::new("🎙 Générer avec Whisper")
                                                     .strong()
                                                     .color(BG_DEEP),
                                             )
@@ -2776,10 +2823,10 @@ impl MirukanaApp {
                                     {
                                         trigger_whisper = true;
                                     }
-                                    if ui.button("🔍 Search Online").clicked() {
+                                    if ui.button("🔍 Chercher en ligne").clicked() {
                                         trigger_online = true;
                                     }
-                                    if ui.button("🔄 Auto Subs").clicked() {
+                                    if ui.button("🔄 Recherche automatique").clicked() {
                                         trigger_open = true;
                                     }
                                 });
@@ -2800,7 +2847,7 @@ impl MirukanaApp {
         if trigger_open {
             let key = self.settings.jimaku_api_key.clone();
             self.stream.retry_subtitles(ctx, &key);
-            self.show_toast("Searching Japanese subtitles…");
+            self.show_toast("Recherche des sous-titres japonais…");
         }
     }
 
@@ -2844,7 +2891,7 @@ impl MirukanaApp {
                 .show(ui, |ui| {
                     ui.vertical_centered(|ui| {
                         ui.label(
-                            RichText::new("見る仮名 Mirukana — Pure Japanese Immersion")
+                            RichText::new("見る仮名 Mirukana — immersion japonaise")
                                 .size(20.0)
                                 .strong()
                                 .color(TEXT_MAIN),
@@ -2852,7 +2899,7 @@ impl MirukanaApp {
                         ui.add_space(6.0);
                         ui.label(
                             RichText::new(
-                                "Stream any anime instantly over BitTorrent — Japanese subtitles are found automatically.\nHover any word for its JMdict definition & Pitch Accent, and mine Anki cards in 1 click.",
+                                "Regarde un anime en streaming — les sous-titres japonais sont trouvés automatiquement.\nSurvole un mot pour sa définition (JMdict) et son accent, et crée une carte Anki en un clic.",
                             )
                             .size(13.5)
                             .color(TEXT_MUTED),
@@ -2862,16 +2909,16 @@ impl MirukanaApp {
                         ui.horizontal(|ui| {
                             if self.mpv.is_some() {
                                 ui.label(
-                                    RichText::new("✓ libmpv ready (HEVC 10-bit GPU)")
+                                    RichText::new("✓ Lecteur prêt")
                                         .color(ACCENT_GREEN)
                                         .strong(),
                                 );
-                                if ui.button("🔭 Browse & Stream").clicked() {
+                                if ui.button("🔭 Parcourir le catalogue").clicked() {
                                     self.view = AppView::Discover;
                                 }
                             } else {
                                 ui.label(
-                                    RichText::new("⚠ libmpv-2.dll not detected")
+                                    RichText::new("⚠ libmpv-2.dll introuvable")
                                         .color(ACCENT_GOLD)
                                         .strong(),
                                 );
@@ -2880,9 +2927,9 @@ impl MirukanaApp {
                                     .add_enabled(
                                         !installing,
                                         Button::new(if installing {
-                                            "⏳ Downloading..."
+                                            "⏳ Téléchargement…"
                                         } else {
-                                            "⬇ Install libmpv-2.dll (1-Click)"
+                                            "⬇ Installer libmpv-2.dll (1 clic)"
                                         }),
                                     )
                                     .clicked()
@@ -2895,7 +2942,7 @@ impl MirukanaApp {
                         ui.add_space(10.0);
                         ui.label(
                             RichText::new(
-                                "[F11 / Double-click] Fullscreen • [Z] Zoom Fill • [Scroll] Volume • [Space] Play/Pause • [A / S / D] Lines",
+                                "[F11 / double-clic] Plein écran • [Z] Remplir l'écran • [Molette] Volume • [Espace] Lecture/Pause • [A / S / D] Répliques",
                             )
                             .size(12.0)
                             .color(TEXT_MUTED),
@@ -3309,7 +3356,7 @@ impl MirukanaApp {
                                     if ui
                                         .selectable_label(
                                             sel.tab == PopupTab::Dictionary,
-                                            format!("📖 Words ({})", sel.entries.len()),
+                                            format!("📖 Mots ({})", sel.entries.len()),
                                         )
                                         .clicked()
                                     {
@@ -3324,15 +3371,15 @@ impl MirukanaApp {
                                 sel.token.pos,
                                 PartOfSpeech::Verb | PartOfSpeech::Adjective
                             ) {
-                                "Inflected form"
+                                "Forme conjuguée"
                             } else {
-                                "In sentence"
+                                "Dans la phrase"
                             };
                             ui.label(
                                 RichText::new(format!(
                                     "{prefix}: {}  •  {}",
                                     sel.token.surface,
-                                    sel.token.pos.label_en()
+                                    sel.token.pos.label_fr()
                                 ))
                                 .size(12.0)
                                 .color(TEXT_MUTED),
@@ -3359,7 +3406,7 @@ impl MirukanaApp {
                                     if sel.entries.is_empty() {
                                         ui.label(
                                             RichText::new(
-                                                "No exact JMdict entry found for this form.",
+                                                "Aucune entrée JMdict exacte pour cette forme.",
                                             )
                                             .size(13.0)
                                             .color(TEXT_MUTED),
@@ -3389,7 +3436,7 @@ impl MirukanaApp {
                                                 }
                                                 if entry.is_common {
                                                     ui.label(
-                                                        RichText::new("★ Common")
+                                                        RichText::new("★ Courant")
                                                             .size(11.5)
                                                             .strong()
                                                             .color(ACCENT_GREEN),
@@ -3476,7 +3523,7 @@ impl MirukanaApp {
                                                             if let Some(st) = k.strokes {
                                                                 ui.label(
                                                                     RichText::new(format!(
-                                                                        "{st} strokes"
+                                                                        "{st} traits"
                                                                     ))
                                                                     .size(11.5)
                                                                     .color(TEXT_MUTED),
@@ -3485,7 +3532,7 @@ impl MirukanaApp {
                                                             if let Some(freq) = k.frequency {
                                                                 ui.label(
                                                                     RichText::new(format!(
-                                                                        "Freq #{freq}"
+                                                                        "Fréq. n°{freq}"
                                                                     ))
                                                                     .size(11.5)
                                                                     .color(ACCENT_PRIMARY),
@@ -3543,11 +3590,11 @@ impl MirukanaApp {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             for (st, label) in [
-                                (WordStatus::Unknown, "New"),
-                                (WordStatus::Learning, "Learning"),
-                                (WordStatus::Known, "✓ Known"),
-                                (WordStatus::Mastered, "★ Mastered"),
-                                (WordStatus::Ignored, "Ignored"),
+                                (WordStatus::Unknown, "Nouveau"),
+                                (WordStatus::Learning, "En cours"),
+                                (WordStatus::Known, "✓ Connu"),
+                                (WordStatus::Mastered, "★ Maîtrisé"),
+                                (WordStatus::Ignored, "Ignoré"),
                             ] {
                                 if ui.selectable_label(cur_status == st, label).clicked() {
                                     status_change = Some(st);
@@ -3563,7 +3610,7 @@ impl MirukanaApp {
                                         .fill(ACCENT_PRIMARY),
                                     )
                                     .on_hover_text(
-                                        "Create an Anki flashcard with scene screenshot + audio clip + highlighted sentence",
+                                        "Crée une carte Anki avec la capture de la scène, l'extrait audio et la phrase surlignée",
                                     )
                                     .clicked()
                                 {
@@ -3594,7 +3641,7 @@ impl MirukanaApp {
         if let Some(st) = status_change {
             let _ = self.db.set_word_status(&sel.target_lemma, st);
             self.invalidate_scores();
-            self.show_toast(format!("{} → {}", sel.target_lemma, st.label_en()));
+            self.show_toast(format!("{} → {}", sel.target_lemma, st.label_fr()));
         }
 
         if trigger_mine {
@@ -3709,13 +3756,13 @@ impl MirukanaApp {
                         .set_word_status(&sel.target_lemma, WordStatus::Learning);
                     self.invalidate_scores();
                     let details = match (has_shot, has_audio) {
-                        (true, true) => "image + audio + sentence",
-                        (true, false) => "image + sentence",
-                        (false, true) => "audio + sentence",
-                        (false, false) => "context sentence",
+                        (true, true) => "image + audio + phrase",
+                        (true, false) => "image + phrase",
+                        (false, true) => "audio + phrase",
+                        (false, false) => "phrase du contexte",
                     };
                     self.show_toast(format!(
-                        "📸 Anki card \"{}\" created ({details})!",
+                        "📸 Carte Anki « {} » créée ({details}) !",
                         card.word
                     ));
                 }
@@ -3737,28 +3784,28 @@ impl MirukanaApp {
         let mut download_file: Option<RemoteSubFile> = None;
         let mut run_jimaku = false;
 
-        Window::new("🔍 Online Japanese Subtitles (Kitsunekko / Jimaku)")
+        Window::new("🔍 Sous-titres japonais en ligne (Kitsunekko / Jimaku)")
             .open(&mut open)
             .resizable(true)
             .default_width(580.0)
             .default_height(460.0)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Anime:");
+                    ui.label("Anime :");
                     ui.add(
                         egui::TextEdit::singleline(&mut self.online_query)
-                            .hint_text("e.g. Serial Experiments Lain, Frieren...")
+                            .hint_text("ex. Serial Experiments Lain, Frieren…")
                             .desired_width(260.0),
                     );
                     if !self.settings.jimaku_api_key.trim().is_empty()
-                        && ui.button("🔎 Search Jimaku").clicked()
+                        && ui.button("🔎 Chercher sur Jimaku").clicked()
                     {
                         run_jimaku = true;
                     }
                 });
 
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Jimaku API Key (optional):").size(11.5).color(TEXT_MUTED));
+                    ui.label(RichText::new("Clé API Jimaku (facultative) :").size(11.5).color(TEXT_MUTED));
                     if ui
                         .add(
                             egui::TextEdit::singleline(&mut self.settings.jimaku_api_key)
@@ -3780,7 +3827,7 @@ impl MirukanaApp {
 
                 ui.columns(2, |cols| {
                     cols[0].label(
-                        RichText::new(format!("Kitsunekko Series ({})", self.online_catalog.len()))
+                        RichText::new(format!("Séries Kitsunekko ({})", self.online_catalog.len()))
                             .strong()
                             .color(ACCENT_PRIMARY),
                     );
@@ -3807,9 +3854,9 @@ impl MirukanaApp {
 
                     cols[1].label(
                         RichText::new(if self.online_selected_dir_title.is_empty() {
-                            "Available Files".to_string()
+                            "Fichiers disponibles".to_string()
                         } else {
-                            format!("Files: {}", self.online_selected_dir_title)
+                            format!("Fichiers : {}", self.online_selected_dir_title)
                         })
                         .strong()
                         .color(ACCENT_GREEN),
@@ -3820,7 +3867,7 @@ impl MirukanaApp {
                         .show(&mut cols[1], |ui| {
                             if self.online_files.is_empty() {
                                 ui.label(
-                                    RichText::new("Select an anime on the left.")
+                                    RichText::new("Choisis un anime à gauche.")
                                         .size(12.5)
                                         .color(TEXT_MUTED),
                                 );
@@ -3828,7 +3875,7 @@ impl MirukanaApp {
                                 for f in &self.online_files {
                                     if ui
                                         .button(format!("⬇ {}", f.name))
-                                        .on_hover_text("Download and load into Mirukana")
+                                        .on_hover_text("Télécharger et charger dans Mirukana")
                                         .clicked()
                                     {
                                         download_file = Some(f.clone());
@@ -3844,7 +3891,7 @@ impl MirukanaApp {
         if let Some((title, dir_param)) = open_dir {
             let (tx, rx) = mpsc::channel();
             self.online_rx = Some(rx);
-            self.online_busy = Some(format!("Loading {title}..."));
+            self.online_busy = Some(format!("Chargement de {title}…"));
             let egui_ctx = ctx.clone();
             thread::spawn(move || {
                 let res = fetch_kitsunekko_files(&dir_param).map_err(|e| e.to_string());
@@ -3854,7 +3901,7 @@ impl MirukanaApp {
         } else if run_jimaku {
             let (tx, rx) = mpsc::channel();
             self.online_rx = Some(rx);
-            self.online_busy = Some("Searching Jimaku...".to_string());
+            self.online_busy = Some("Recherche sur Jimaku…".to_string());
             let key = self.settings.jimaku_api_key.clone();
             let q = self.online_query.clone();
             let egui_ctx = ctx.clone();
@@ -3870,7 +3917,7 @@ impl MirukanaApp {
             let dest_dir = self.paths.sub_cache_dir().join("manual");
             let (tx, rx) = mpsc::channel();
             self.online_rx = Some(rx);
-            self.online_busy = Some(format!("Downloading {}...", rf.name));
+            self.online_busy = Some(format!("Téléchargement de {}…", rf.name));
             let egui_ctx = ctx.clone();
             thread::spawn(move || {
                 let res = download_and_extract_subs(&rf.download_url, &rf.name, &dest_dir)
@@ -3908,13 +3955,13 @@ impl MirukanaApp {
         let mut pick_audio: Option<i64> = None;
         let mut pick_sub: Option<Option<i64>> = None;
 
-        Window::new("🌐 Audio & Japanese Subtitle Tracks")
+        Window::new("🌐 Pistes audio et sous-titres japonais")
             .open(&mut open)
             .resizable(false)
             .default_width(460.0)
             .show(ctx, |ui| {
                 ui.label(
-                    RichText::new("🔊 Audio Tracks")
+                    RichText::new("🔊 Pistes audio")
                         .strong()
                         .size(15.0)
                         .color(ACCENT_PRIMARY),
@@ -3938,7 +3985,7 @@ impl MirukanaApp {
                 ui.add_space(10.0);
                 ui.separator();
                 ui.label(
-                    RichText::new("💬 Embedded Japanese Subtitles")
+                    RichText::new("💬 Sous-titres japonais intégrés")
                         .strong()
                         .size(15.0)
                         .color(ACCENT_PRIMARY),
@@ -3948,7 +3995,7 @@ impl MirukanaApp {
                 if jp_sub_tracks.is_empty() {
                     ui.label(
                         RichText::new(format!(
-                            "No Japanese subtitle track found in this file ({other_sub_count} non-Japanese tracks ignored).\nUse \"🎙 Generate JP\" or \"🔍 Online Subs\"!"
+                            "Aucune piste de sous-titres japonais dans ce fichier ({other_sub_count} piste(s) dans d'autres langues ignorée(s)).\nUtilise le menu « Sous-titres » pour chercher en ligne ou générer avec Whisper."
                         ))
                         .size(13.0)
                         .color(TEXT_MUTED),
@@ -3967,7 +4014,7 @@ impl MirukanaApp {
                             pick_sub = Some(Some(s.id));
                         }
                     }
-                    if ui.small_button("Disable").clicked() {
+                    if ui.small_button("Désactiver").clicked() {
                         pick_sub = Some(None);
                     }
                 }
@@ -4003,7 +4050,7 @@ impl MirukanaApp {
         let mut model_changed = false;
         let mut cfg_dirty = false;
 
-        Window::new("⚙ Anki — 1-Click Mining & Sync")
+        Window::new("⚙ Anki — cartes en 1 clic et synchronisation")
             .open(&mut open)
             .resizable(false)
             .default_width(470.0)
@@ -4014,13 +4061,13 @@ impl MirukanaApp {
                     .inner_margin(Margin::same(10))
                     .show(ui, |ui| {
                         ui.label(
-                            RichText::new("✨ Ready out of the box (zero setup required)")
+                            RichText::new("✨ Prêt à l'emploi (aucune configuration requise)")
                                 .strong()
                                 .color(ACCENT_GREEN),
                         );
                         ui.label(
                             RichText::new(
-                                "1. Open Anki with the AnkiConnect add-on (code: 2055492159).\n2. Click \"📸 + Anki\": Mirukana creates the card with scene screenshot + audio clip + highlighted sentence!",
+                                "1. Ouvre Anki avec l'extension AnkiConnect (code : 2055492159).\n2. Clique sur « 📸 + Anki » : Mirukana crée la carte avec la capture de la scène, l'extrait audio et la phrase surlignée.",
                             )
                             .size(12.5)
                             .color(TEXT_MUTED),
@@ -4030,13 +4077,13 @@ impl MirukanaApp {
                 ui.add_space(10.0);
 
                 ui.horizontal(|ui| {
-                    ui.label("Anki Deck:");
+                    ui.label("Paquet Anki :");
                     if ui.text_edit_singleline(&mut self.anki_cfg.deck_name).changed() {
                         cfg_dirty = true;
                     }
                     if !self.anki_decks.is_empty() {
                         ComboBox::from_id_salt("anki_deck_pick")
-                            .selected_text("Choose")
+                            .selected_text("Choisir")
                             .width(90.0)
                             .show_ui(ui, |ui| {
                                 for d in &self.anki_decks {
@@ -4056,7 +4103,7 @@ impl MirukanaApp {
                 if ui
                     .checkbox(
                         &mut self.anki_cfg.include_screenshot,
-                        "📸 Attach video scene screenshot",
+                        "📸 Joindre la capture de la scène",
                     )
                     .changed()
                 {
@@ -4065,7 +4112,7 @@ impl MirukanaApp {
                 if ui
                     .checkbox(
                         &mut self.anki_cfg.include_audio,
-                        "🔊 Attach dialogue audio clip",
+                        "🔊 Joindre l'extrait audio de la réplique",
                     )
                     .changed()
                 {
@@ -4074,7 +4121,7 @@ impl MirukanaApp {
                 if ui
                     .checkbox(
                         &mut self.anki_cfg.auto_model,
-                        "🪄 Use plug-and-play \"Mirukana Immersion\" note type (recommended)",
+                        "🪄 Utiliser le type de note « Mirukana Immersion » prêt à l'emploi (recommandé)",
                     )
                     .changed()
                 {
@@ -4087,10 +4134,10 @@ impl MirukanaApp {
                         .num_columns(2)
                         .spacing([12.0, 6.0])
                         .show(ui, |ui| {
-                            ui.label("Note Type:");
+                            ui.label("Type de note :");
                             ComboBox::from_id_salt("anki_model_pick")
                                 .selected_text(if self.anki_cfg.custom_model_name.is_empty() {
-                                    "Click Test..."
+                                    "Clique sur Tester…"
                                 } else {
                                     &self.anki_cfg.custom_model_name
                                 })
@@ -4123,14 +4170,14 @@ impl MirukanaApp {
                                 ui.label(label);
                                 ComboBox::from_id_salt(salt)
                                     .selected_text(if field_ref.is_empty() {
-                                        "(None / Automatic)"
+                                        "(Aucun / automatique)"
                                     } else {
                                         field_ref.as_str()
                                     })
                                     .width(220.0)
                                     .show_ui(ui, |ui| {
                                         if ui
-                                            .selectable_label(field_ref.is_empty(), "(None)")
+                                            .selectable_label(field_ref.is_empty(), "(Aucun)")
                                             .clicked()
                                         {
                                             field_ref.clear();
@@ -4155,20 +4202,20 @@ impl MirukanaApp {
                         .add_enabled(
                             !syncing,
                             Button::new(if syncing {
-                                "⏳ Importing..."
+                                "⏳ Import…"
                             } else {
-                                "🔄 Import Existing Anki Vocabulary"
+                                "🔄 Importer le vocabulaire Anki existant"
                             }),
                         )
                         .on_hover_text(
-                            "Reads your existing Anki notes to immediately calculate comprehension % and i+1 lines",
+                            "Lit tes notes Anki pour calculer tout de suite le % de compréhension et les répliques i+1",
                         )
                         .clicked()
                     {
                         trigger_vocab_import = true;
                     }
                     ui.label(
-                        RichText::new(format!("{} tracked words", self.db.known_word_count()))
+                        RichText::new(format!("{} mots suivis", self.db.known_word_count()))
                             .size(12.0)
                             .color(ACCENT_GREEN),
                     );
@@ -4176,10 +4223,10 @@ impl MirukanaApp {
 
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("🔌 Test & Sync").clicked() {
+                    if ui.button("🔌 Tester et synchroniser").clicked() {
                         sync_anki_lists = true;
                     }
-                    ui.label(RichText::new("Address:").size(12.0).color(TEXT_MUTED));
+                    ui.label(RichText::new("Adresse :").size(12.0).color(TEXT_MUTED));
                     if ui
                         .add(
                             egui::TextEdit::singleline(&mut self.anki_cfg.addr)
@@ -4210,7 +4257,7 @@ impl MirukanaApp {
                             .unwrap_or_default();
                     }
                     self.show_toast(format!(
-                        "Connected to AnkiConnect (v{v}) — {} decks detected!",
+                        "Connecté à AnkiConnect (v{v}) — {} paquet(s) détecté(s) !",
                         self.anki_decks.len()
                     ));
                 }
@@ -4347,8 +4394,8 @@ fn translation_strip(ui: &mut Ui, view: &TransState, max_w: f32, scale: f32, hov
     let font = FontId::proportional(18.0 * scale.min(1.35));
     let (text, ready) = match view {
         TransState::Ready(t) => (t.clone(), true),
-        TransState::Pending => ("Translating…".to_string(), false),
-        TransState::Failed(_) => ("Translation unavailable — click to retry".to_string(), false),
+        TransState::Pending => ("Traduction…".to_string(), false),
+        TransState::Failed(_) => ("Traduction indisponible — clique pour réessayer".to_string(), false),
     };
     let galley = ui.painter().layout(text, font, Color32::WHITE, (max_w - 40.0).max(160.0));
     let size = Vec2::new((galley.size().x + 28.0).max(120.0), galley.size().y + 10.0);
@@ -4376,8 +4423,8 @@ fn translation_line(ui: &mut Ui, view: &TransState, video: Rect, sub_rect: Rect,
     let fs = (video.height() / 720.0 * 19.0).clamp(14.0, 30.0);
     let (text, ready, failed) = match view {
         TransState::Ready(t) => (t.clone(), true, false),
-        TransState::Pending => ("Translating…".to_string(), false, false),
-        TransState::Failed(_) => ("Translation unavailable — click to retry".to_string(), false, true),
+        TransState::Pending => ("Traduction…".to_string(), false, false),
+        TransState::Failed(_) => ("Traduction indisponible — clique pour réessayer".to_string(), false, true),
     };
     let max_w = (video.width() - 80.0).clamp(260.0, 1200.0);
     let galley = ui.painter().layout(text, FontId::proportional(fs), Color32::WHITE, max_w - 28.0);

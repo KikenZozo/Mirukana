@@ -158,10 +158,10 @@ pub fn home_rows() -> Result<Vec<(String, Vec<CatalogAnime>)>> {
     let v = anilist(&q, json!({}))?;
     let mut out = Vec::new();
     for (key, title) in [
-        ("trending", "Trending now"),
-        ("airing", "Airing this season"),
-        ("popular", "All-time popular"),
-        ("top", "Top rated"),
+        ("trending", "Tendances"),
+        ("airing", "En cours de diffusion"),
+        ("popular", "Les plus populaires"),
+        ("top", "Les mieux notés"),
     ] {
         let items: Vec<CatalogAnime> = v["data"][key]["media"]
             .as_array()

@@ -24,7 +24,7 @@ pub enum SourceKind {
 impl SourceKind {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Any => "Any source",
+            Self::Any => "Toutes origines",
             Self::BluRay => "Blu-ray",
             Self::Web => "WEB",
             Self::Tv => "TV / Raw",
@@ -104,7 +104,7 @@ impl Candidate {
             v.push("10-bit".into());
         }
         if t.contains("dual") {
-            v.push("Dual audio".into());
+            v.push("Double audio".into());
         }
         if self.is_raw {
             v.push("RAW".into());

@@ -8,11 +8,14 @@ Mirukana devient une application **privée, pour un seul utilisateur** : plus d'
 
 Fait et vérifié (Linux, vrai libmpv, test graphique sans écran) :
 - [x] Sous-titres **officiels** : mpv dessine l'ASS tel qu'écrit ; une sonde libmpv cachée (`crates/sub-probe`) mesure où le texte tombe (comparée à un vrai rendu : `tests/ground_truth.rs`) et l'application pose dessus des boîtes cliquables invisibles. Repli : pistes intégrées non mesurables → ligne « Propre » dessinée par l'application.
-- [x] Aucun recalage automatique : l'offset se règle à la main (−0,2 s / +0,2 s) ; l'alignement par l'audio ne part que sur demande (menu « More »). Plus de pré-chargement qui bloque le démarrage.
+- [x] Aucun recalage automatique : l'offset se règle à la main (−0,2 s / +0,2 s) ; l'alignement par l'audio ne part que sur demande (menu « Sous-titres ▸ Avancé »). Plus de pré-chargement qui bloque le démarrage.
 - [x] Titres du catalogue : français (synonyme AniList clairement français) → anglais → romaji ; jamais le japonais s'il existe un titre latin.
-- [x] Sources : liste complète, « ★ Best match », **aucun lancement automatique** (case « Always play the best match » décochée par défaut) ; les autres épisodes de la série sont rejetés au classement.
+- [x] Sources : liste complète, « ★ Meilleur choix », **aucun lancement automatique** (case « Toujours lancer la meilleure » décochée par défaut) ; les autres épisodes de la série sont rejetés au classement.
 - [x] Sous-titres japonais automatiques : piste intégrée → fichier du torrent → Jimaku (clé de l'utilisateur) → miroir AJATT → Kitsunekko ; essayé en réel sans clé : trouvé via AJATT.
 - [x] Ligne de traduction sous le japonais, activable : piste de la release dans la langue choisie (français par défaut) sinon traduction automatique.
+- [x] Style des sous-titres **naturel** par défaut (police régulière, taille modérée, contour fin, taille réglable) appliqué à l'identique par mpv et par la sonde ; option « Style d'origine du fichier » pour garder le style ASS. Vérifié : texte dans l'image, surlignage au survol aligné.
+- [x] Fichiers bilingues japonais/chinois : les lignes sans kana sont retirées avant l'analyse, la transcription, la copie donnée à mpv et la sonde (3 tests). Ligne que la sonde ne peut pas mesurer : dessinée par l'application (cliquable), copie de mpv masquée.
+- [x] Interface **en français** (barres, menus, fenêtres, catalogue, sources, notifications) avec bulles d'aide ; menus réduits à « Sous-titres » (langue JP/FR/EN, recherche, pistes, « Avancé » : Whisper, alignement, synchro profonde) et « Réglages » (lecture, sous-titres, traduction, transcription, Anki).
 
 Non vérifié : exécution sous Windows et macOS Intel (seuls les tests de CI sur ces systèmes), carte graphique réelle, vidéo HEVC 10 bits dans le chemin OpenGL (noire sous llvmpipe), vrais torrents, précision de la sonde avec les polices de l'utilisateur, pistes intégrées sans fichier de sous-titres externe (non mesurables), zoom/panscan.
 

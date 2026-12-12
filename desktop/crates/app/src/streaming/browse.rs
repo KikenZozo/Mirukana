@@ -134,7 +134,7 @@ fn meta_line(a: &CatalogAnime) -> String {
     if let Some(y) = a.year {
         parts.push(y.to_string());
     }
-    parts.push(format!("{} episodes", a.available_episodes()));
+    parts.push(format!("{} épisodes", a.available_episodes()));
     parts.join("   ·   ")
 }
 
@@ -258,7 +258,7 @@ impl StreamState {
         }
         child.add_space(10.0);
         let home_tab = child.add(
-            egui::Label::new(RichText::new("Home").size(15.0).color(Color32::from_gray(235))).sense(Sense::click()),
+            egui::Label::new(RichText::new("Accueil").size(15.0).color(Color32::from_gray(235))).sense(Sense::click()),
         );
         if home_tab.clicked() {
             act.home = true;
@@ -266,10 +266,10 @@ impl StreamState {
 
         // right side
         child.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if pill(ui, "Settings", Pill::Glass, false).clicked() {
+            if pill(ui, "Réglages", Pill::Glass, false).clicked() {
                 self.show_settings = true;
             }
-            if now_playing && pill(ui, "Now playing", Pill::Accent, true).clicked() {
+            if now_playing && pill(ui, "En lecture", Pill::Accent, true).clicked() {
                 act.goto_player = true;
             }
             // search field (pill)
@@ -294,7 +294,7 @@ impl StreamState {
                 egui::TextEdit::singleline(&mut self.query)
                     .id(focused_id)
                     .frame(egui::Frame::NONE)
-                    .hint_text("Search anime…")
+                    .hint_text("Chercher un anime…")
                     .font(FontId::proportional(15.0))
                     .align(Align2::LEFT_CENTER),
             );
@@ -379,7 +379,7 @@ impl StreamState {
                         .iter()
                         .map(|r| (&r.anime, r.episode, watch_progress(&media_key(r.anime.id, r.episode))))
                         .collect();
-                    if let Some((a, ep)) = self.row_resume(ctx, ui, "Continue watching", &entries) {
+                    if let Some((a, ep)) = self.row_resume(ctx, ui, "Reprendre", &entries) {
                         out.play = Some((a, ep));
                     }
                 }
@@ -394,9 +394,9 @@ impl StreamState {
                 if self.rows.is_empty() && !self.catalog_busy {
                     ui.add_space(60.0);
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("Could not load the catalog (AniList).").size(16.0).color(TEXT_MUTED));
+                        ui.label(RichText::new("Impossible de charger le catalogue (AniList).").size(16.0).color(TEXT_MUTED));
                         ui.add_space(10.0);
-                        if pill(ui, "Retry", Pill::Light, false).clicked() {
+                        if pill(ui, "Réessayer", Pill::Light, false).clicked() {
                             self.loaded_home = false;
                         }
                     });
@@ -475,11 +475,11 @@ impl StreamState {
         // bottom_up: first widget is at the bottom
         child.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
-            let label = if it.resume { format!("Resume episode {}", it.episode) } else { "Play".to_string() };
+            let label = if it.resume { format!("Reprendre l'épisode {}", it.episode) } else { "Lecture".to_string() };
             if pill(ui, &label, Pill::Light, true).clicked() {
                 act = HeroAction::Play(a.clone(), it.episode);
             }
-            if pill(ui, "More info", Pill::Glass, false).clicked() {
+            if pill(ui, "Plus d'infos", Pill::Glass, false).clicked() {
                 act = HeroAction::Details(a.clone());
             }
         });
@@ -490,9 +490,9 @@ impl StreamState {
         child.label(RichText::new(a.display_title()).size(40.0).strong().color(Color32::WHITE));
         child.label(
             RichText::new(if it.resume {
-                "CONTINUE WATCHING".to_string()
+                "REPRENDRE".to_string()
             } else {
-                format!("#{} TRENDING", it.rank)
+                format!("N°{} DES TENDANCES", it.rank)
             })
             .size(12.5)
             .strong()
@@ -644,7 +644,7 @@ impl StreamState {
             // extra line (hover): meta
             if hovered {
                 let sub = match kind {
-                    CardKind::Resume(ep, _) => format!("Episode {ep}"),
+                    CardKind::Resume(ep, _) => format!("Épisode {ep}"),
                     _ => {
                         let mut s = String::new();
                         if let Some(sc) = a.average_score {
@@ -664,7 +664,7 @@ impl StreamState {
                 p.galley(Pos2::new(draw_rect.min.x + 10.0, y), g, Color32::WHITE);
                 y -= 4.0;
             } else if let CardKind::Resume(ep, _) = kind {
-                let g = p.layout_no_wrap(format!("Episode {ep}"), FontId::proportional(12.0), ACCENT_GOLD);
+                let g = p.layout_no_wrap(format!("Épisode {ep}"), FontId::proportional(12.0), ACCENT_GOLD);
                 y -= g.size().y;
                 p.galley(Pos2::new(draw_rect.min.x + 10.0, y), g, Color32::WHITE);
                 y -= 4.0;
@@ -710,7 +710,7 @@ impl StreamState {
             let items = std::mem::take(&mut self.results);
             egui::Frame::NONE.inner_margin(Margin::symmetric(PAD as i8, 0)).show(ui, |ui| {
                 ui.label(
-                    RichText::new(format!("Results for “{}”", self.query.trim()))
+                    RichText::new(format!("Résultats pour « {} »", self.query.trim()))
                         .size(24.0)
                         .strong()
                         .color(TEXT_MAIN),
@@ -727,7 +727,7 @@ impl StreamState {
                 }
 
                 if items.len() > 1 {
-                    ui.label(RichText::new("More results").size(19.0).strong().color(TEXT_MAIN));
+                    ui.label(RichText::new("Plus de résultats").size(19.0).strong().color(TEXT_MAIN));
                     ui.add_space(12.0);
                     let gap = 16.0;
                     let avail = ui.available_width();
@@ -748,7 +748,7 @@ impl StreamState {
                 }
                 if items.is_empty() && !self.catalog_busy {
                     ui.add_space(40.0);
-                    ui.label(RichText::new("No anime found. Try another spelling or the Japanese title.").size(16.0).color(TEXT_MUTED));
+                    ui.label(RichText::new("Aucun anime trouvé. Essaie une autre orthographe ou le titre japonais.").size(16.0).color(TEXT_MUTED));
                 }
                 ui.add_space(40.0);
             });
@@ -781,7 +781,7 @@ impl StreamState {
         let mut act = HeroAction::None;
         let mut child = ui.new_child(UiBuilder::new().max_rect(block).layout(Layout::top_down(Align::Min)));
         child.spacing_mut().item_spacing.y = 8.0;
-        child.label(RichText::new("TOP RESULT").size(12.0).strong().color(ACCENT_GOLD));
+        child.label(RichText::new("MEILLEUR RÉSULTAT").size(12.0).strong().color(ACCENT_GOLD));
         child.label(RichText::new(a.display_title()).size(30.0).strong().color(Color32::WHITE));
         child.label(RichText::new(meta_line(a)).size(13.5).color(Color32::from_gray(205)));
         if !a.genres.is_empty() {
@@ -798,10 +798,10 @@ impl StreamState {
         child.add_space(4.0);
         child.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
-            if pill(ui, "Play", Pill::Light, true).clicked() {
+            if pill(ui, "Lecture", Pill::Light, true).clicked() {
                 act = HeroAction::Play(a.clone(), 1);
             }
-            if pill(ui, "More info", Pill::Glass, false).clicked() {
+            if pill(ui, "Plus d'infos", Pill::Glass, false).clicked() {
                 act = HeroAction::Details(a.clone());
             }
         });
@@ -847,11 +847,11 @@ impl StreamState {
             let started = watch_progress(&media_key(anime.id, next_ep)).is_some();
             child.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                let label = if started { format!("Resume episode {next_ep}") } else { format!("Play episode {next_ep}") };
+                let label = if started { format!("Reprendre l'épisode {next_ep}") } else { format!("Lire l'épisode {next_ep}") };
                 if pill(ui, &label, Pill::Light, true).clicked() {
                     out.play = Some((anime.clone(), next_ep));
                 }
-                if pill(ui, "Back", Pill::Glass, false).clicked() {
+                if pill(ui, "Retour", Pill::Glass, false).clicked() {
                     self.detail = None;
                 }
             });
@@ -872,7 +872,7 @@ impl StreamState {
             // episodes
             ui.add_space(6.0);
             egui::Frame::NONE.inner_margin(Margin::symmetric(PAD as i8, 0)).show(ui, |ui| {
-                ui.label(RichText::new("Episodes").size(22.0).strong().color(TEXT_MAIN));
+                ui.label(RichText::new("Épisodes").size(22.0).strong().color(TEXT_MAIN));
                 ui.add_space(12.0);
                 let gap = 12.0;
                 let avail = ui.available_width();
@@ -915,7 +915,7 @@ impl StreamState {
         p.text(
             Pos2::new(tx, rect.center().y - if frac.is_some() { 12.0 } else { 0.0 }),
             Align2::LEFT_CENTER,
-            format!("Episode {ep}"),
+            format!("Épisode {ep}"),
             FontId::proportional(16.0),
             TEXT_MAIN,
         );

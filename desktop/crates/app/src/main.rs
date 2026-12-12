@@ -18,7 +18,7 @@ fn main() -> eframe::Result {
     let native_options = eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
         viewport: egui::ViewportBuilder::default()
-            .with_title("Mirukana 見る仮名 — Japanese Immersion Anime Player")
+            .with_title("Mirukana 見る仮名 — lecteur d'anime pour l'immersion japonaise")
             .with_icon(build_mirukana_icon())
             .with_inner_size([1380.0, 820.0])
             .with_min_inner_size([920.0, 560.0])

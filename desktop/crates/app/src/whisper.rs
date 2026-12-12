@@ -48,7 +48,7 @@ pub fn run_standalone_whisper(
     let tmp_wav = std::env::temp_dir().join(format!("mirukana_whisper_{stamp}.wav"));
 
     let _ = tx.send(TranscribeEvent::Status(
-        "Extracting Japanese audio track (libmpv)...".to_string(),
+        "Extraction de l'audio japonais…".to_string(),
     ));
     egui_ctx.request_repaint();
 
@@ -60,7 +60,7 @@ pub fn run_standalone_whisper(
     }
 
     let _ = tx.send(TranscribeEvent::Status(
-        "Transcribing Japanese audio (Whisper)...".to_string(),
+        "Transcription de l'audio japonais (Whisper)…".to_string(),
     ));
     egui_ctx.request_repaint();
 
@@ -162,7 +162,7 @@ fn ensure_whisper_binary(
     }
 
     let _ = tx.send(TranscribeEvent::Status(
-        "Downloading whisper.cpp engine...".to_string(),
+        "Téléchargement du moteur whisper.cpp…".to_string(),
     ));
     egui_ctx.request_repaint();
 
@@ -198,7 +198,7 @@ fn ensure_whisper_binary(
     let label = chosen_name.unwrap_or_else(|| "whisper.zip".to_string());
 
     let _ = tx.send(TranscribeEvent::Status(format!(
-        "Downloading {label}..."
+        "Téléchargement de {label}…"
     )));
     egui_ctx.request_repaint();
 
@@ -246,7 +246,7 @@ fn ensure_whisper_model(
     }
 
     let _ = tx.send(TranscribeEvent::Status(format!(
-        "Downloading Whisper GGML model ({})...",
+        "Téléchargement du modèle Whisper ({})…",
         choice.label()
     )));
     egui_ctx.request_repaint();
@@ -284,9 +284,9 @@ fn ensure_whisper_model(
             last_mb_reported = dl_mb;
             let msg = if total_bytes > 0 {
                 let tot_mb = total_bytes / (1024 * 1024);
-                format!("Downloading Whisper model: {dl_mb} / {tot_mb} MB...")
+                format!("Téléchargement du modèle Whisper : {dl_mb} / {tot_mb} Mo…")
             } else {
-                format!("Downloading Whisper model: {dl_mb} MB...")
+                format!("Téléchargement du modèle Whisper : {dl_mb} Mo…")
             };
             let _ = tx.send(TranscribeEvent::Status(msg));
             egui_ctx.request_repaint();

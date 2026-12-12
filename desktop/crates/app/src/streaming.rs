@@ -187,14 +187,14 @@ impl StreamState {
     pub fn loading_label(&self) -> Option<(String, String)> {
         if let Some(j) = &self.job {
             return Some((
-                format!("{} — episode {}", j.anime.display_title(), j.episode),
+                format!("{} — épisode {}", j.anime.display_title(), j.episode),
                 j.status.lock().map(|s| s.clone()).unwrap_or_default(),
             ));
         }
         self.picker.as_ref().filter(|_| self.sources_rx.is_some()).map(|p| {
             (
-                format!("{} — episode {}", p.anime.display_title(), p.episode),
-                "Searching torrent sources…".to_string(),
+                format!("{} — épisode {}", p.anime.display_title(), p.episode),
+                "Recherche des sources torrent…".to_string(),
             )
         })
     }
@@ -314,7 +314,7 @@ impl StreamState {
         }
         self.progress = None;
         self.picker = None;
-        let status = Arc::new(Mutex::new("Starting…".to_string()));
+        let status = Arc::new(Mutex::new("Démarrage…".to_string()));
         let (tx, rx) = mpsc::channel();
         self.job = Some(PlayJob { anime: anime.clone(), episode, status: status.clone(), rx });
 
@@ -332,7 +332,7 @@ impl StreamState {
                 let engine = {
                     let mut g = slot.lock().map_err(|e| e.to_string())?;
                     if g.is_none() {
-                        set("Starting torrent engine…");
+                        set("Démarrage du moteur torrent…");
                         *g = Some(StreamEngine::new(cache).map_err(|e| format!("{e:#}"))?);
                     }
                     g.clone().unwrap()
@@ -344,14 +344,14 @@ impl StreamState {
                 };
                 if order.is_empty() {
                     return Err(format!(
-                        "No torrent with seeders found for “{}” episode {episode}.",
+                        "Aucun torrent avec des seeders pour « {} », épisode {episode}.",
                         anime.display_title()
                     ));
                 }
 
                 let mut last_err = String::new();
                 for c in order {
-                    set(&format!("Connecting: {} ({} seeders)…", short(&c.title), c.seeders));
+                    set(&format!("Connexion : {} ({} seeders)…", short(&c.title), c.seeders));
                     match engine.start(&c.magnet(), Some(episode), &|s| set(s)) {
                         Ok(info) => return Ok(ReadyStream { info, source: c, candidates: known }),
                         Err(e) => last_err = format!("{e:#}"),
@@ -403,7 +403,7 @@ impl StreamState {
                     && let Some(sub) = info.sub_files.iter().find(|s: &&TorrentSubFile| s.looks_japanese())
                     && let Ok(p) = engine.fetch_torrent_sub(&info, sub, &dest)
                 {
-                    return Ok((p, "the torrent".to_string()));
+                    return Ok((p, "le torrent".to_string()));
                 }
                 // 2. Jimaku (AniList id) → AJATT Kitsunekko mirror → kitsunekko.net
                 let f = auto_find_japanese_sub(&query, &key, Some(&cache), &dest)?;
@@ -467,7 +467,7 @@ impl StreamState {
                 Ok(rows) => self.rows = rows,
                 Err(e) => {
                     self.loaded_home = false; // allow a retry when the view is shown again
-                    out.push(StreamEvent::Toast(format!("AniList unavailable: {e}")));
+                    out.push(StreamEvent::Toast(format!("AniList indisponible : {e}")));
                 }
             }
         }
@@ -478,7 +478,7 @@ impl StreamState {
             self.catalog_busy = self.rows_rx.is_some();
             match res {
                 Ok(items) => self.results = items,
-                Err(e) => out.push(StreamEvent::Toast(format!("AniList unavailable: {e}"))),
+                Err(e) => out.push(StreamEvent::Toast(format!("AniList indisponible : {e}"))),
             }
         }
         if let Some(rx) = &self.detail_rx
@@ -517,7 +517,7 @@ impl StreamState {
                 }
                 Err(e) => {
                     self.picker = None;
-                    out.push(StreamEvent::Toast(format!("Source search failed: {e}")));
+                    out.push(StreamEvent::Toast(format!("Recherche de sources impossible : {e}")));
                 }
             }
         }
@@ -543,7 +543,7 @@ impl StreamState {
                     self.progress_age = 99.0;
                     self.spawn_subtitle_search(ctx, jimaku_key);
                 }
-                Err(e) => out.push(StreamEvent::Toast(format!("Streaming failed: {e}"))),
+                Err(e) => out.push(StreamEvent::Toast(format!("Lecture en streaming impossible : {e}"))),
             }
         }
 
@@ -554,7 +554,7 @@ impl StreamState {
             match res {
                 Ok((p, source)) => out.push(StreamEvent::Subtitle(p, source)),
                 Err(e) => out.push(StreamEvent::Toast(format!(
-                    "No Japanese subtitles found — {}",
+                    "Aucun sous-titre japonais trouvé — {}",
                     truncate_chars(&e, 230)
                 ))),
             }
@@ -603,7 +603,7 @@ impl StreamState {
             return Some(format!("⚠ {e}"));
         }
         let pct = if p.file_len > 0 { p.file_downloaded as f64 / p.file_len as f64 * 100.0 } else { 0.0 };
-        Some(format!("⬇ {:.1} MiB/s · {} peers · {:.0}% cached", p.down_mib_s, p.peers, pct))
+        Some(format!("⬇ {:.1} Mio/s · {} pairs · {:.0} % en cache", p.down_mib_s, p.peers, pct))
     }
 
     /// Loading card shown while sources are searched / peers connect.
@@ -654,14 +654,14 @@ impl StreamState {
             .filter(|n| n.anime.id == picker.anime.id && n.episode == picker.episode)
             .map(|n| short(&n.source.title));
 
-        egui::Window::new(format!("{} — Episode {}", picker.anime.display_title(), picker.episode))
+        egui::Window::new(format!("{} — Épisode {}", picker.anime.display_title(), picker.episode))
             .open(&mut open)
             .collapsible(false)
             .default_width(640.0)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Quality");
+                    ui.label("Qualité").on_hover_text("Résolution préférée : la meilleure source de cette qualité passe en premier.");
                     ComboBox::from_id_salt("pref_res")
                         .selected_text(res_label(prefs.resolution))
                         .width(90.0)
@@ -670,7 +670,7 @@ impl StreamState {
                                 ui.selectable_value(&mut prefs.resolution, r, res_label(r));
                             }
                         });
-                    ui.label("Source");
+                    ui.label("Origine").on_hover_text("Type de release préféré : Blu-ray, WEB ou TV.");
                     ComboBox::from_id_salt("pref_src")
                         .selected_text(prefs.source.label())
                         .width(110.0)
@@ -679,10 +679,10 @@ impl StreamState {
                                 ui.selectable_value(&mut prefs.source, k, k.label());
                             }
                         });
-                    ui.checkbox(&mut prefs.auto_play, "Always play the best match");
+                    ui.checkbox(&mut prefs.auto_play, "Toujours lancer la meilleure").on_hover_text("Saute cette liste et lance directement la source classée première.");
                 });
                 if let Some(label) = &playing_label {
-                    ui.label(RichText::new(format!("Now playing: {label}")).size(12.0).color(ACCENT_GOLD));
+                    ui.label(RichText::new(format!("En lecture : {label}")).size(12.0).color(ACCENT_GOLD));
                 }
                 ui.separator();
 
@@ -690,11 +690,11 @@ impl StreamState {
                     None => {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label(RichText::new("Searching torrents…").color(TEXT_MUTED));
+                            ui.label(RichText::new("Recherche de torrents…").color(TEXT_MUTED));
                         });
                     }
                     Some(list) if list.is_empty() => {
-                        ui.label(RichText::new("No torrent found for this episode.").color(TEXT_MUTED));
+                        ui.label(RichText::new("Aucun torrent trouvé pour cet épisode.").color(TEXT_MUTED));
                     }
                     Some(list) => {
                         ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
@@ -711,7 +711,7 @@ impl StreamState {
                                                 ui.set_width(470.0);
                                                 ui.horizontal_wrapped(|ui| {
                                                     if best {
-                                                        ui.label(RichText::new("★ Best match").strong().color(ACCENT_GOLD));
+                                                        ui.label(RichText::new("★ Meilleur choix").strong().color(ACCENT_GOLD));
                                                     }
                                                     for b in c.badges() {
                                                         ui.label(RichText::new(format!(" {b} ")).size(11.5).strong().background_color(BG_ELEVATED).color(TEXT_MAIN));
@@ -725,7 +725,7 @@ impl StreamState {
                                                 );
                                             });
                                             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                                                if ui.add_enabled(c.seeders > 0, Button::new(RichText::new("▶ Play").strong())).clicked() {
+                                                if ui.add_enabled(c.seeders > 0, Button::new(RichText::new("▶ Lancer").strong())).clicked() {
                                                     chosen = Some(c.clone());
                                                 }
                                             });
@@ -767,23 +767,23 @@ impl StreamState {
         let mut open = true;
         let mut key_changed = false;
         let mut prefs = self.prefs.clone();
-        egui::Window::new("⚙ Streaming settings").open(&mut open).collapsible(false).show(ctx, |ui| {
-            ui.label(RichText::new("Japanese subtitles").strong());
+        egui::Window::new("⚙ Réglages").open(&mut open).collapsible(false).show(ctx, |ui| {
+            ui.label(RichText::new("Sous-titres japonais").strong());
             ui.label(
-                RichText::new("Jimaku finds subtitles for new releases fastest. Create a free account on jimaku.cc and paste your API key here.")
+                RichText::new("Jimaku trouve le plus vite les sous-titres des nouvelles sorties. Crée un compte gratuit sur jimaku.cc et colle ta clé API ici (facultatif).")
                     .size(12.0)
                     .color(TEXT_MUTED),
             );
             if ui
-                .add(egui::TextEdit::singleline(jimaku_key).password(true).hint_text("Jimaku API key").desired_width(360.0))
+                .add(egui::TextEdit::singleline(jimaku_key).password(true).hint_text("Clé API Jimaku").desired_width(360.0))
                 .changed()
             {
                 key_changed = true;
             }
             ui.add_space(10.0);
-            ui.label(RichText::new("Video").strong());
+            ui.label(RichText::new("Vidéo").strong());
             ui.horizontal(|ui| {
-                ui.label("Preferred quality");
+                ui.label("Qualité préférée");
                 ComboBox::from_id_salt("set_res").selected_text(res_label(prefs.resolution)).show_ui(ui, |ui| {
                     for r in [0u32, 720, 1080, 2160] {
                         ui.selectable_value(&mut prefs.resolution, r, res_label(r));
@@ -791,14 +791,14 @@ impl StreamState {
                 });
             });
             ui.horizontal(|ui| {
-                ui.label("Preferred source");
+                ui.label("Origine préférée");
                 ComboBox::from_id_salt("set_src").selected_text(prefs.source.label()).show_ui(ui, |ui| {
                     for k in [SourceKind::Any, SourceKind::BluRay, SourceKind::Web, SourceKind::Tv] {
                         ui.selectable_value(&mut prefs.source, k, k.label());
                     }
                 });
             });
-            ui.checkbox(&mut prefs.auto_play, "Skip the source list and play the best match");
+            ui.checkbox(&mut prefs.auto_play, "Ne pas afficher la liste et lancer la meilleure source");
         });
         if prefs.resolution != self.prefs.resolution
             || prefs.source != self.prefs.source
