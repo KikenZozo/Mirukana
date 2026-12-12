@@ -247,6 +247,20 @@ unsafe extern "C" fn gl_get_proc_address(_ctx: *mut c_void, name: *const c_char)
             return ptr;
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        // macOS has no *GetProcAddress: the OpenGL framework exports every function as a plain symbol
+        static GL: std::sync::OnceLock<Option<Library>> = std::sync::OnceLock::new();
+        let lib = GL.get_or_init(|| unsafe { Library::new("/System/Library/Frameworks/OpenGL.framework/OpenGL").ok() });
+        if let Some(lib) = lib
+            && !name.is_null()
+        {
+            let sym = unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes_with_nul();
+            if let Ok(f) = unsafe { lib.get::<*mut c_void>(sym) } {
+                return *f;
+            }
+        }
+    }
     ptr::null_mut()
 }
 
