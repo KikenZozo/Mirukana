@@ -2610,6 +2610,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "immersion-mpv"
+version = "0.4.0-2"
+dependencies = [
+ "libc",
+ "libloading",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "indexmap"
 version = "1.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3549,6 +3560,7 @@ dependencies = [
  "mirukana-mpv",
  "mirukana-stream",
  "mirukana-sub-engine",
+ "mirukana-sub-probe",
  "rfd",
  "serde",
  "serde_json",
@@ -3608,6 +3620,13 @@ dependencies = [
  "serde_json",
  "ureq",
  "zip",
+]
+
+[[package]]
+name = "mirukana-sub-probe"
+version = "4.2.1"
+dependencies = [
+ "immersion-mpv",
 ]
 
 [[package]]

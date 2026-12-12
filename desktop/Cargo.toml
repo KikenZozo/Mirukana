@@ -5,6 +5,7 @@ members = [
     "crates/sub-engine",
     "crates/stream",
     "crates/mpv-render",
+    "crates/sub-probe",
     "crates/app",
 ]
 

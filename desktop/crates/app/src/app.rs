@@ -15,7 +15,7 @@ use mirukana_jp_core::{
     JpTokenizer, KanjiInfo, MinedCard, PartOfSpeech, SentenceScore, WordStatus, contains_japanese,
     katakana_to_hiragana,
 };
-use mirukana_mpv::{GlProcFn, MediaTrackInfo, MpvGlPlayer, extract_audio_wav_standalone};
+use mirukana_mpv::{GlProcFn, MediaTrackInfo, MpvGlPlayer, SubDrawMode, extract_audio_wav_standalone};
 use mirukana_sub_engine::online::{
     AnimeSubDir, RemoteSubFile, download_and_extract_subs, fetch_kitsunekko_files,
     fetch_kitsunekko_index, search_jimaku,
@@ -28,6 +28,7 @@ use mirukana_sub_engine::sync::{
 use mirukana_sub_engine::{SubtitleTrack, format_time, strip_subtitle_tags};
 
 use crate::demo::build_demo_track;
+use crate::official::{self, Official};
 use crate::streaming::{StreamEvent, StreamState};
 use crate::sublang::SubLang;
 use mirukana_stream::CatalogAnime;
@@ -142,6 +143,11 @@ pub struct MirukanaApp {
     refsync: RefSync,
     last_secondary: (String, Option<f64>, Option<f64>),
     sub_source: String,
+    official: Official,
+    /// Automatic alignment only runs when the viewer asks for it (More ▸ Auto-align), never by itself.
+    sync_requested: bool,
+    /// A local video to open as soon as the player exists: (video, optional subtitle file). From the command line or a drop.
+    pending_open: Option<(PathBuf, Option<PathBuf>)>,
     sync_status: String,
     sync_original_offset: Option<f64>,
     sync_confirm: Option<f64>,
@@ -279,6 +285,9 @@ impl MirukanaApp {
             refsync: RefSync::default(),
             last_secondary: (String::new(), None, None),
             sub_source: String::new(),
+            official: Official::default(),
+            sync_requested: false,
+            pending_open: parse_open_args(),
             sync_status: String::new(),
             sync_original_offset: None,
             sync_confirm: None,
@@ -522,6 +531,17 @@ impl MirukanaApp {
     }
 
     /// Starts streaming `episode` of `anime`: find a torrent, connect, then play over loopback HTTP.
+    /// Plays a file from the disk. A subtitle file next to it (same name, `.ja`/`.jp` or not) is picked up like an online one.
+    fn open_local_video(&mut self, video: PathBuf, subtitle: Option<PathBuf>) {
+        let title = video.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Video".into());
+        let key = format!("local:{}", video.display());
+        self.load_stream_url(video.to_string_lossy().into_owned(), key, title);
+        let sub = subtitle.or_else(|| neighbour_subtitle(&video));
+        if let Some(sub) = sub {
+            self.pending_auto_sub = Some((sub, "a file next to the video".into()));
+        }
+    }
+
     fn begin_stream(&mut self, ctx: &egui::Context, anime: CatalogAnime, episode: u32) {
         if self.mpv.is_none() {
             self.show_toast("Install libmpv-2.dll first to play videos.");
@@ -567,8 +587,8 @@ impl MirukanaApp {
                 self.quick_sync_done_for = None;
                 self.sync_original_offset = None;
                 self.sync_confirm = None;
-                self.preroll = Some(std::time::Instant::now());
-                mpv.set_paused(true);
+                self.preroll = None;
+                self.sync_requested = false;
                 self.refsync = RefSync::default();
                 self.sub_source.clear();
                 self.sync_status.clear();
@@ -647,6 +667,15 @@ impl MirukanaApp {
         if let Some((anime, ep)) = self.pending_play.take() {
             self.begin_stream(ctx, anime, ep);
         }
+        let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| Some(f.path().to_path_buf())));
+        if let Some(p) = dropped {
+            self.pending_open = Some((p, None));
+        }
+        if self.mpv.is_some()
+            && let Some((video, sub)) = self.pending_open.take()
+        {
+            self.open_local_video(video, sub);
+        }
     }
 
     fn translation_lang(&self) -> &'static str {
@@ -715,6 +744,9 @@ impl MirukanaApp {
     /// its lines are collected while playing, then correlated with the Japanese lines.
     fn update_ref_sync(&mut self) {
         const BIN: f64 = 0.2;
+        if !self.sync_requested {
+            return;
+        }
         if !self.settings.sub_lang.is_japanese() {
             return; // the secondary slot is used by the classic subtitle line
         }
@@ -909,7 +941,8 @@ impl MirukanaApp {
 
         // launch
         let Some(key) = self.current_media_key.clone() else { return };
-        if self.quick_sync_rx.is_some()
+        if !self.sync_requested
+            || self.quick_sync_rx.is_some()
             || self.quick_sync_done_for.as_ref() == Some(&key)
             || !self.jp_track.is_external
             || self.jp_track.cues.is_empty()
@@ -1726,7 +1759,49 @@ impl MirukanaApp {
                         .selected_emb_jp_id
                         .and_then(|id| sub_tracks.iter().find(|t| t.id == id))
                         .is_some_and(|t| t.is_bitmap_sub());
-                mpv.set_native_bitmap_sub_mode(selected_is_bitmap);
+                // Official subtitles: the external Japanese file is given to mpv, which paints it as authored; the hidden probe
+                // measures where, so the words stay clickable. Anything else keeps the previous behaviour.
+                let official_wanted = self.settings.official_subs
+                    && self.settings.sub_lang.is_japanese()
+                    && self.jp_track.is_external
+                    && !self.jp_track.cues.is_empty()
+                    && self.current_sub_path.is_some();
+                if official_wanted && let Some(src) = self.current_sub_path.clone() {
+                    let aspect = mpv.video_aspect();
+                    // the video's size is known a moment after loading: until then nothing is measured
+                    let size = mpv.video_size().unwrap_or((0, 0));
+                    if let Some(copy) = (size.0 > 0).then(|| self.official.ensure(&self.jp_track, &src, aspect, size, &self.paths.sub_cache_dir())).flatten() {
+                        if let Err(e) = mpv.add_subtitle_file(&copy) {
+                            self.official.error = Some(e.to_string());
+                        }
+                        self.official.applied_delay = f64::NAN;
+                        self.official.sid_retry_in = 0;
+                    }
+                    // another part of the application may have deselected the track (embedded-track auto choice): put it back
+                    if self.auto_selected_sub_for_current_video && mpv.current_sid().is_none() {
+                        if self.official.sid_retry_in == 0 {
+                            if let Some(copy) = self.official.mpv_file.clone() {
+                                let _ = mpv.add_subtitle_file(&copy);
+                            }
+                            self.official.sid_retry_in = 30;
+                        } else {
+                            self.official.sid_retry_in -= 1;
+                        }
+                    }
+                    let delay = self.jp_track.offset_sec;
+                    if self.official.applied_delay.is_nan() || (self.official.applied_delay - delay).abs() > 1e-6 {
+                        mpv.set_sub_delay(delay);
+                        self.official.applied_delay = delay;
+                    }
+                    let playhead = self.jp_track.active_index_at(now).or_else(|| self.jp_track.next_index_at(now));
+                    self.official.tick(playhead);
+                    mpv.set_sub_draw_mode(SubDrawMode::Official);
+                } else {
+                    if self.official.mpv_file.is_some() {
+                        self.official.reset();
+                    }
+                    mpv.set_native_bitmap_sub_mode(selected_is_bitmap);
+                }
 
                 let live = mpv.poll_embedded_subs();
                 self.classic.embedded_text = strip_subtitle_tags(&live.secondary_text);
@@ -1840,6 +1915,19 @@ impl MirukanaApp {
                             .clicked()
                         {
                             start_whisper = true;
+                            ui.close();
+                        }
+                        if self.jp_track.is_external
+                            && !self.jp_track.cues.is_empty()
+                            && ui
+                                .add_enabled(!self.sync_requested, Button::new("Auto-align subtitles (listens to the audio)"))
+                                .clicked()
+                        {
+                            self.sync_requested = true;
+                            self.quick_sync_tries = 0;
+                            self.quick_sync_done_for = None;
+                            self.refsync = RefSync::default();
+                            self.show_toast("Aligning the subtitles on the audio… (a shift is only applied when it is reliable)");
                             ui.close();
                         }
                         if !self.jp_track.cues.is_empty()
@@ -2502,9 +2590,19 @@ impl MirukanaApp {
             && self.jp_track.cues.is_empty()
         {
             self.render_missing_jp_subs_banner(&ctx, stage_rect);
+        } else if self.official_overlay_active() {
+            self.render_official_overlay(ui, stage_rect);
         } else {
             self.render_subtitle_overlay(ui, stage_rect);
         }
+    }
+
+    /// True while mpv paints the Japanese subtitle file itself and the words are made clickable from measured boxes.
+    fn official_overlay_active(&self) -> bool {
+        self.settings.official_subs
+            && self.settings.sub_lang.is_japanese()
+            && self.jp_track.is_external
+            && self.official.mpv_file.is_some()
     }
 
     fn render_missing_jp_subs_banner(&mut self, ctx: &egui::Context, stage_rect: Rect) {
@@ -2873,58 +2971,13 @@ impl MirukanaApp {
                                     .is_some_and(|w| w.pinned && !resp.clicked());
 
                                 if !already_pinned {
-                                    let entries = self
-                                        .db
-                                        .lookup_at_token_lang(
-                                            &analyzed.tokens,
-                                            item.tok_idx,
-                                            self.settings.dict_language,
-                                        )
-                                        .unwrap_or_default();
-
-                                    let target_lemma = entries
-                                        .first()
-                                        .map(|e| e.expression.clone())
-                                        .unwrap_or_else(|| tok.base_form.clone());
-                                    let target_reading = entries
-                                        .first()
-                                        .map(|e| e.reading.clone())
-                                        .unwrap_or_else(|| tok.reading_hira.clone());
-
-                                    let kanji_source = format!("{}{}", target_lemma, tok.surface);
-                                    let kanji_list = self
-                                        .db
-                                        .lookup_kanji_in_word(&kanji_source)
-                                        .unwrap_or_default();
-
-                                    let mut pitch_accents =
-                                        self.db.lookup_pitch(&target_lemma, &target_reading);
-                                    if pitch_accents.is_empty() && target_lemma != tok.base_form {
-                                        pitch_accents =
-                                            self.db.lookup_pitch(&tok.base_form, &tok.reading_hira);
-                                    }
-
-                                    let prev_tab = self
-                                        .active_word
-                                        .as_ref()
-                                        .map(|w| w.tab)
-                                        .unwrap_or(PopupTab::Dictionary);
-
-                                    newly_selected = Some(SelectedWordPopup {
-                                        token: tok.clone(),
-                                        target_lemma,
-                                        target_reading,
-                                        entries,
-                                        kanji_list,
-                                        pitch_accents,
-                                        sentence_jp: primary_text.clone(),
-                                        anchor_pos: Pos2::new(
-                                            tok_rect.center().x,
-                                            tok_rect.min.y - 10.0,
-                                        ),
-                                        pinned: resp.clicked(),
-                                        tab: prev_tab,
-                                    });
+                                    newly_selected = Some(self.make_word_popup(
+                                        &analyzed.tokens,
+                                        item.tok_idx,
+                                        Pos2::new(tok_rect.center().x, tok_rect.min.y - 10.0),
+                                        resp.clicked(),
+                                        &primary_text,
+                                    ));
                                 }
                             }
 
@@ -2969,6 +3022,154 @@ impl MirukanaApp {
         } else if !hovered_any_word && self.active_word.as_ref().is_some_and(|w| !w.pinned) {
             self.active_word = None;
         }
+    }
+
+    /// Everything the word card shows for the token `idx` of a line: dictionary entries, kanji, pitch accent.
+    fn make_word_popup(&self, tokens: &[JpToken], idx: usize, anchor_pos: Pos2, pinned: bool, sentence: &str) -> SelectedWordPopup {
+        let tok = &tokens[idx];
+        let entries = self.db.lookup_at_token_lang(tokens, idx, self.settings.dict_language).unwrap_or_default();
+        let target_lemma = entries.first().map(|e| e.expression.clone()).unwrap_or_else(|| tok.base_form.clone());
+        let target_reading = entries.first().map(|e| e.reading.clone()).unwrap_or_else(|| tok.reading_hira.clone());
+        let kanji_source = format!("{}{}", target_lemma, tok.surface);
+        let kanji_list = self.db.lookup_kanji_in_word(&kanji_source).unwrap_or_default();
+        let mut pitch_accents = self.db.lookup_pitch(&target_lemma, &target_reading);
+        if pitch_accents.is_empty() && target_lemma != tok.base_form {
+            pitch_accents = self.db.lookup_pitch(&tok.base_form, &tok.reading_hira);
+        }
+        let prev_tab = self.active_word.as_ref().map(|w| w.tab).unwrap_or(PopupTab::Dictionary);
+        SelectedWordPopup {
+            token: tok.clone(),
+            target_lemma,
+            target_reading,
+            entries,
+            kanji_list,
+            pitch_accents,
+            sentence_jp: sentence.to_string(),
+            anchor_pos,
+            pinned,
+            tab: prev_tab,
+        }
+    }
+
+    /// Pause on hover and release again, as for the drawn subtitles.
+    fn apply_hover_pause(&mut self, hovered_any_word: bool) {
+        if self.settings.pause_on_word_hover {
+            if hovered_any_word && !self.is_paused() {
+                self.set_paused(true);
+                self.auto_paused_by_hover = true;
+            } else if !hovered_any_word
+                && self.auto_paused_by_hover
+                && self.active_word.as_ref().is_none_or(|w| !w.pinned)
+            {
+                self.set_paused(false);
+                self.auto_paused_by_hover = false;
+                self.active_word = None;
+            }
+        } else if !hovered_any_word && self.active_word.as_ref().is_some_and(|w| !w.pinned) {
+            self.active_word = None;
+        }
+    }
+
+    /// Official subtitles: mpv has painted the line; invisible boxes (measured by the hidden probe) make its words clickable.
+    fn render_official_overlay(&mut self, ui: &mut Ui, stage_rect: Rect) {
+        let now = self.current_time();
+        let Some(idx) = self.jp_track.active_index_at(now) else {
+            self.apply_hover_pause(false);
+            return;
+        };
+        let text = match self.jp_track.cues.get(idx) {
+            Some(c) if contains_japanese(&c.text) => c.text.clone(),
+            _ => {
+                self.apply_hover_pause(false);
+                return;
+            }
+        };
+        // not measured yet (the first lines of a freshly loaded file): the line is on screen but not clickable for a moment
+        let Some(Some(ink)) = self.official.ink(idx).cloned() else {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
+            self.apply_hover_pause(false);
+            return;
+        };
+        let analyzed = self.analyze_line(&text);
+        let aspect = self.mpv.as_ref().map(|m| m.video_aspect()).unwrap_or(16.0 / 9.0);
+        let video = official::video_rect(stage_rect, aspect);
+        let rects = official::token_rects(&text, &analyzed.tokens, &ink, video);
+
+        let mut hovered_any_word = false;
+        let mut newly_selected: Option<SelectedWordPopup> = None;
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(Order::Foreground, Id::unique("official_hits")));
+        for (ti, rect) in &rects {
+            let hit = rect.expand2(Vec2::new(1.0, 3.0));
+            let resp = ui.interact(hit, ui.scope_id().with(("official_tok", idx, *ti)), Sense::click());
+            let hovered = resp.hovered();
+            if hovered {
+                painter.rect_filled(hit, CornerRadius::same(4), Color32::from_rgba_unmultiplied(138, 196, 255, 60));
+                painter.line_segment(
+                    [Pos2::new(hit.min.x + 1.0, hit.max.y), Pos2::new(hit.max.x - 1.0, hit.max.y)],
+                    Stroke::new(2.2, ACCENT_PRIMARY),
+                );
+            }
+            if hovered || resp.clicked() {
+                hovered_any_word = true;
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                let already_pinned = self.active_word.as_ref().is_some_and(|w| w.pinned && !resp.clicked());
+                if !already_pinned {
+                    newly_selected = Some(self.make_word_popup(
+                        &analyzed.tokens,
+                        *ti,
+                        Pos2::new(hit.center().x, hit.min.y - 10.0),
+                        resp.clicked(),
+                        &text,
+                    ));
+                }
+            }
+        }
+
+        // Sentence translation strip, just under the line (above it when the line is at the very bottom of the picture)
+        let mut hovered_translation = false;
+        if self.settings.show_translation {
+            let ctx = ui.ctx().clone();
+            self.request_translation(&ctx, &text);
+            if let Some(next) = self.jp_track.next_index_at(now)
+                && let Some(cue) = self.jp_track.cues.get(next)
+            {
+                let next_text = cue.text.clone();
+                self.request_translation(&ctx, &next_text);
+            }
+            if let Some(view) = self.translations.get(&self.translation_key(&text)).cloned() {
+                let b = ink.bounds();
+                let below = b.y1 < 0.9;
+                let (anchor, pivot) = if below {
+                    (Pos2::new(video.center().x, video.min.y + b.y1 * video.height() + 6.0), Align2::CENTER_TOP)
+                } else {
+                    (Pos2::new(video.center().x, video.min.y + b.y0 * video.height() - 6.0), Align2::CENTER_BOTTOM)
+                };
+                let max_w = (video.width() - 80.0).clamp(260.0, 1100.0);
+                let mut retry = false;
+                Area::new(Id::unique("official_translation"))
+                    .order(Order::Foreground)
+                    .movable(false)
+                    .pivot(pivot)
+                    .fixed_pos(anchor)
+                    .show(ui.ctx(), |ui| {
+                        let (hov, r) = translation_strip(ui, &view, max_w, 1.0);
+                        hovered_translation = hov;
+                        retry = r;
+                    });
+                if retry {
+                    let key = self.translation_key(&text);
+                    self.translations.remove(&key);
+                }
+            }
+        }
+
+        if let Some(sel) = newly_selected {
+            self.active_word = Some(sel);
+        }
+        if hovered_translation {
+            ui.ctx().request_repaint();
+        }
+        self.apply_hover_pause(hovered_any_word || hovered_translation);
     }
 
     fn render_jiten_popup(&mut self, ctx: &egui::Context) {
@@ -4450,4 +4651,35 @@ mod classic_visual {
         let dir = std::env::var("MIRUKANA_SHOT_DIR").unwrap_or_else(|_| "/tmp".into());
         h.render().unwrap().save(format!("{dir}/classic.png")).unwrap();
     }
+}
+
+/// `mirukana <video> [subtitles]`: what the system passes when a video is opened with the application.
+fn parse_open_args() -> Option<(PathBuf, Option<PathBuf>)> {
+    let mut args = std::env::args().skip(1).filter(|a| !a.starts_with("--"));
+    let video = PathBuf::from(args.next()?);
+    video.is_file().then(|| (video, args.next().map(PathBuf::from).filter(|p| p.is_file())))
+}
+
+/// A subtitle file with the video's name (`Episode 01.mkv` → `Episode 01.ja.srt`, `.jp.ass`, `.srt`, `.ass`…), Japanese ones first.
+fn neighbour_subtitle(video: &Path) -> Option<PathBuf> {
+    let dir = video.parent()?;
+    let stem = video.file_stem()?.to_string_lossy().to_string();
+    let mut found: Vec<(u8, PathBuf)> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter_map(|p| {
+            let name = p.file_name()?.to_string_lossy().to_string();
+            let rest = name.strip_prefix(&stem)?;
+            let ext = p.extension()?.to_string_lossy().to_ascii_lowercase();
+            if !matches!(ext.as_str(), "srt" | "ass" | "ssa" | "vtt") {
+                return None;
+            }
+            let tag = rest.to_ascii_lowercase();
+            let rank = if tag.contains(".ja") || tag.contains(".jp") || tag.contains("jpn") { 0 } else if tag.starts_with('.') && tag.matches('.').count() == 1 { 1 } else { 2 };
+            Some((rank, p))
+        })
+        .collect();
+    found.sort();
+    found.into_iter().next().map(|(_, p)| p)
 }

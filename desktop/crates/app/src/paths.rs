@@ -69,6 +69,8 @@ pub struct UserSettings {
     pub pause_on_word_hover: bool,
     pub auto_pause_line_end: bool,
     pub show_translation: bool,
+    /// mpv paints the subtitle file exactly as authored (ASS styles); Mirukana only makes the words clickable.
+    pub official_subs: bool,
     pub sub_lang: crate::sublang::SubLang,
     /// Subtitle time shift (seconds) remembered per episode.
     pub sub_offsets: HashMap<String, f64>,
@@ -92,6 +94,7 @@ impl Default for UserSettings {
             pause_on_word_hover: true,
             auto_pause_line_end: false,
             show_translation: true,
+            official_subs: true,
             sub_lang: crate::sublang::SubLang::Japanese,
             sub_offsets: HashMap::new(),
             synced_subs: HashMap::new(),

@@ -1,0 +1,9 @@
+[package]
+name = "mirukana-sub-probe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Measures where libmpv/libass draws each subtitle line, so the official (ASS-styled) subtitles can be made clickable"
+
+[dependencies]
+immersion-mpv = { path = "../../../crates/immersion-mpv" }

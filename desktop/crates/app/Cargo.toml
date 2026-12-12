@@ -24,6 +24,7 @@ image.workspace = true
 mirukana-jp-core = { path = "../jp-core" }
 mirukana-sub-engine = { path = "../sub-engine" }
 mirukana-mpv = { path = "../mpv-render" }
+mirukana-sub-probe = { path = "../sub-probe" }
 mirukana-stream = { path = "../stream" }
 
 [target.'cfg(windows)'.build-dependencies]

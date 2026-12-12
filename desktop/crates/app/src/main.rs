@@ -2,6 +2,7 @@
 
 mod app;
 mod demo;
+mod official;
 mod paths;
 mod streaming;
 mod sublang;

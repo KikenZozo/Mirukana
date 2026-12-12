@@ -381,6 +381,14 @@ unsafe fn configure_subtitle_options(vtable: &MpvVTable, mpv_handle: *mut c_void
     }
 }
 
+/// Who paints the subtitles (see [`MpvGlPlayer::set_sub_draw_mode`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubDrawMode {
+    Hidden,
+    Bitmap,
+    Official,
+}
+
 /// Lecteur vidéo matériel `libmpv` couplé à un Framebuffer OpenGL (`glow`) pour `egui`.
 pub struct MpvGlPlayer {
     vtable: MpvVTable,
@@ -395,6 +403,7 @@ pub struct MpvGlPlayer {
     fbo_internal_format: u32,
     pub egui_tex_id: Option<egui::TextureId>,
     native_osd_shown: bool,
+    sub_mode: SubDrawMode,
 }
 
 impl MpvGlPlayer {
@@ -414,7 +423,14 @@ impl MpvGlPlayer {
 
         unsafe {
             set_opt(&vtable, mpv_handle, "vo", "libmpv");
+            // diagnostics: MIRUKANA_MPV_LOG=/path/to/file writes libmpv's own log there
+            if let Ok(f) = std::env::var("MIRUKANA_MPV_LOG") {
+                set_opt(&vtable, mpv_handle, "log-file", &f);
+                set_opt(&vtable, mpv_handle, "msg-level", "all=v");
+            }
             set_opt(&vtable, mpv_handle, "hwdec", "auto-safe");
+            // the application finds and loads subtitle files itself: mpv must not pick up the ones lying next to a local video
+            set_opt(&vtable, mpv_handle, "sub-auto", "no");
             set_opt(&vtable, mpv_handle, "keep-open", "yes");
             // Torrent streaming over loopback HTTP: generous read-ahead, patient network timeout
             // (pieces can take a while to arrive) and a short initial buffer before playback.
@@ -510,29 +526,74 @@ impl MpvGlPlayer {
             fbo_internal_format,
             egui_tex_id,
             native_osd_shown: false,
+            sub_mode: SubDrawMode::Hidden,
         })
     }
 
     /// Active l'affichage natif des sous-titres par `mpv` uniquement pour les pistes images (PGS / VobSub),
     /// et le masque pour les pistes texte afin que l'overlay interactif Mirukana prenne le relais.
     pub fn set_native_bitmap_sub_mode(&mut self, enable_native: bool) {
-        if self.native_osd_shown == enable_native {
+        self.set_sub_draw_mode(if enable_native { SubDrawMode::Bitmap } else { SubDrawMode::Hidden });
+    }
+
+    /// Who draws the subtitles: Mirukana (mpv keeps decoding but paints nothing), mpv for picture subtitles, or mpv with the
+    /// file's own ASS styles exactly as authored ("official": the application only adds invisible click boxes on top).
+    pub fn set_sub_draw_mode(&mut self, mode: SubDrawMode) {
+        if self.sub_mode == mode {
             return;
         }
-        self.native_osd_shown = enable_native;
-        if enable_native {
-            self.set_prop_str("sub-scale", "1.0");
-            self.set_prop_str("sub-ass-override", "yes");
-            self.set_prop_str("sub-color", "#FFFFFFFF");
-            self.set_prop_str("sub-border-color", "#FF000000");
-        } else {
-            self.set_prop_str("sub-ass-override", "strip");
-            self.set_prop_str("sub-scale", "0.001");
-            self.set_prop_str("sub-color", "#00000000");
-            self.set_prop_str("sub-border-color", "#00000000");
-            self.set_prop_str("sub-shadow-color", "#00000000");
-            self.set_prop_str("sub-back-color", "#00000000");
+        self.sub_mode = mode;
+        self.native_osd_shown = mode != SubDrawMode::Hidden;
+        match mode {
+            SubDrawMode::Bitmap => {
+                self.set_prop_str("sub-scale", "1.0");
+                self.set_prop_str("sub-ass-override", "yes");
+                self.set_prop_str("sub-color", "#FFFFFFFF");
+                self.set_prop_str("sub-border-color", "#FF000000");
+            }
+            SubDrawMode::Official => {
+                self.set_prop_str("sub-scale", "1.0");
+                self.set_prop_str("sub-ass-override", "no");
+                self.set_prop_str("sub-color", "#FFFFFFFF");
+                self.set_prop_str("sub-border-color", "#FF000000");
+                self.set_prop_str("sub-shadow-color", "#FF000000");
+                self.set_prop_str("sub-back-color", "#00000000");
+            }
+            SubDrawMode::Hidden => {
+                self.set_prop_str("sub-ass-override", "strip");
+                self.set_prop_str("sub-scale", "0.001");
+                self.set_prop_str("sub-color", "#00000000");
+                self.set_prop_str("sub-border-color", "#00000000");
+                self.set_prop_str("sub-shadow-color", "#00000000");
+                self.set_prop_str("sub-back-color", "#00000000");
+            }
         }
+        self.refresh_if_paused();
+    }
+
+    /// Adds a subtitle file as a track and selects it (the previous external ones are removed first).
+    pub fn add_subtitle_file(&self, path: &Path) -> Result<()> {
+        let p = path.to_str().ok_or_else(|| anyhow!("Non-UTF-8 subtitle path"))?;
+        let remove = CString::new("sub-remove")?;
+        let r = [remove.as_ptr(), ptr::null()];
+        // removing when there is none is an error we do not care about
+        unsafe { (self.vtable.command)(self.mpv_handle, r.as_ptr()) };
+        let cmd = CString::new("sub-add")?;
+        let arg = CString::new(p)?;
+        let how = CString::new("select")?;
+        let ptrs = [cmd.as_ptr(), arg.as_ptr(), how.as_ptr(), ptr::null()];
+        let rc = unsafe { (self.vtable.command)(self.mpv_handle, ptrs.as_ptr()) };
+        if rc < 0 {
+            bail!("mpv sub-add failed (code {rc})");
+        }
+        self.refresh_if_paused();
+        Ok(())
+    }
+
+    /// Positive: the subtitles appear later (same sign as the application's `offset_sec`).
+    pub fn set_sub_delay(&self, seconds: f64) {
+        self.set_prop_str("sub-delay", &format!("{seconds:.3}"));
+        self.refresh_if_paused();
     }
 
     /// Capture instantanément la frame vidéo actuelle (sans OSD/interface) au format JPEG
@@ -708,6 +769,13 @@ impl MpvGlPlayer {
 
     pub fn duration(&self) -> f64 {
         self.get_double("duration").unwrap_or(0.0)
+    }
+
+    /// Size of the video in pixels, once mpv knows it.
+    pub fn video_size(&self) -> Option<(u32, u32)> {
+        let w = self.get_i64("video-params/w")?;
+        let h = self.get_i64("video-params/h")?;
+        (w > 0 && h > 0).then_some((w as u32, h as u32))
     }
 
     pub fn video_aspect(&self) -> f32 {
