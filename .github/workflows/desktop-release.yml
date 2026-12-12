@@ -10,6 +10,10 @@ on:
       release_tag:
         description: "Tag of the draft prerelease to create or update (e.g. mirukana-v5.0.0-rc1)"
         required: true
+      self_hosted:
+        description: "Run the Windows jobs on the self-hosted Windows runner (labels: self-hosted, windows, x64) instead of GitHub's. Manual runs only."
+        type: boolean
+        default: false
       macos:
         description: "Also build, test and package macOS Intel (slow: the Intel runners take 30+ minutes). Off by default."
         type: boolean
@@ -30,7 +34,7 @@ jobs:
       matrix:
         # macOS Intel only when asked for (workflow input `macos`): its runners are slow
         include: ${{ fromJSON(inputs.macos && '[{"os":"windows-latest","target":"x86_64-pc-windows-msvc"},{"os":"macos-15-intel","target":"x86_64-apple-darwin"},{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"}]' || '[{"os":"windows-latest","target":"x86_64-pc-windows-msvc"},{"os":"ubuntu-24.04","target":"x86_64-unknown-linux-gnu"}]') }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ (inputs.self_hosted && startsWith(matrix.os, 'windows')) && fromJSON('["self-hosted","windows","x64"]') || matrix.os }}
     defaults: { run: { working-directory: desktop, shell: bash } }
     steps:
       - uses: actions/checkout@v4
@@ -93,7 +97,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(inputs.macos && '[{"os":"windows-latest","target":"x86_64-pc-windows-msvc","name":"Mirukana-win-x64"},{"os":"macos-15-intel","target":"x86_64-apple-darwin","name":"Mirukana-macos-intel"}]' || '[{"os":"windows-latest","target":"x86_64-pc-windows-msvc","name":"Mirukana-win-x64"}]') }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ (inputs.self_hosted && startsWith(matrix.os, 'windows')) && fromJSON('["self-hosted","windows","x64"]') || matrix.os }}
     defaults: { run: { working-directory: desktop, shell: bash } }
     steps:
       - uses: actions/checkout@v4
