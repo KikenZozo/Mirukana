@@ -2,6 +2,20 @@
 
 État au 2026-12-11. Les cases cochées sont faites **et** vérifiées par un test ou un parcours automatisé ; ce qui n'est vérifié qu'en CI ou pas du tout est dit.
 
+## Direction actuelle (2026-12-12) — Mirukana privé, `desktop/`
+
+Mirukana devient une application **privée, pour un seul utilisateur** : plus d'add-ons, de financement, de licence ni de distribution. Tout ce qui suit (l'application Tauri « Immersion » décrite plus bas) est **remplacé** par `desktop/` : egui + libmpv en OpenGL (code de la 4.2.1 + moteur torrent), Windows x64 et macOS Intel x86_64. L'ancien espace de travail reste dans le dépôt en attendant une décision de suppression.
+
+Fait et vérifié (Linux, vrai libmpv, test graphique sans écran) :
+- [x] Sous-titres **officiels** : mpv dessine l'ASS tel qu'écrit ; une sonde libmpv cachée (`crates/sub-probe`) mesure où le texte tombe (comparée à un vrai rendu : `tests/ground_truth.rs`) et l'application pose dessus des boîtes cliquables invisibles. Repli : pistes intégrées non mesurables → ligne « Propre » dessinée par l'application.
+- [x] Aucun recalage automatique : l'offset se règle à la main (−0,2 s / +0,2 s) ; l'alignement par l'audio ne part que sur demande (menu « More »). Plus de pré-chargement qui bloque le démarrage.
+- [x] Titres du catalogue : français (synonyme AniList clairement français) → anglais → romaji ; jamais le japonais s'il existe un titre latin.
+- [x] Sources : liste complète, « ★ Best match », **aucun lancement automatique** (case « Always play the best match » décochée par défaut) ; les autres épisodes de la série sont rejetés au classement.
+- [x] Sous-titres japonais automatiques : piste intégrée → fichier du torrent → Jimaku (clé de l'utilisateur) → miroir AJATT → Kitsunekko ; essayé en réel sans clé : trouvé via AJATT.
+- [x] Ligne de traduction sous le japonais, activable : piste de la release dans la langue choisie (français par défaut) sinon traduction automatique.
+
+Non vérifié : exécution sous Windows et macOS Intel (seuls les tests de CI sur ces systèmes), carte graphique réelle, vidéo HEVC 10 bits dans le chemin OpenGL (noire sous llvmpipe), vrais torrents, précision de la sonde avec les polices de l'utilisateur, pistes intégrées sans fichier de sous-titres externe (non mesurables), zoom/panscan.
+
 ## Décisions (3 approches chacune, la plus simple retenue)
 
 ### 0. Image des vidéos que la WebView ne décode pas (HEVC, 10 bits) *dans la fenêtre*
