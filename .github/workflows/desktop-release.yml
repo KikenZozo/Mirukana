@@ -43,7 +43,15 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libmpv-dev libgl1-mesa-dev libxkbcommon-dev libwayland-dev libx11-dev
       - name: macOS libmpv (Homebrew, Intel)
         if: startsWith(matrix.os, 'macos')
-        run: brew install mpv
+        # Only the tests that drive a real libmpv need it (the application loads it at run time, so building and packaging do not).
+        # Without a bottle Homebrew compiles mpv and all its dependencies for an hour: give up after 15 minutes, those tests then skip.
+        timeout-minutes: 15
+        continue-on-error: true
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+        run: brew install --force-bottle mpv
       - name: Tests (everything except the window itself)
         run: cargo test --workspace --exclude mirukana --target ${{ matrix.target }}
       - name: Build the application
