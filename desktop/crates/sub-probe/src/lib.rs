@@ -158,9 +158,11 @@ impl SubProbe {
     /// Starts the probe. A black video of the real size comes from mpv's `lavfi`; a libmpv built without it gets a
     /// small black video file written to the temp folder instead.
     pub fn start(aspect: f32, video_size: (u32, u32), width: u32) -> Result<SubProbe, ProbeError> {
-        match Self::start_with(aspect, video_size, width, BlackSource::Lavfi) {
+        // the macOS libmpv has no lavfi source (no libavdevice): go straight to the Y4M file there instead of waiting for a timeout
+        let (first, second) = if cfg!(target_os = "macos") { (BlackSource::Y4m, BlackSource::Lavfi) } else { (BlackSource::Lavfi, BlackSource::Y4m) };
+        match Self::start_with(aspect, video_size, width, first) {
             Ok(p) => Ok(p),
-            Err(ProbeError::Unavailable(_)) | Err(ProbeError::Failed(_)) => Self::start_with(aspect, video_size, width, BlackSource::Y4m),
+            Err(ProbeError::Unavailable(_)) | Err(ProbeError::Failed(_)) => Self::start_with(aspect, video_size, width, second),
         }
     }
 

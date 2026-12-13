@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Downloads a prebuilt Intel (x86_64) libmpv for macOS into the folder given as $1 (default: libmpv-mac), ready to be bundled in
 # Mirukana.app/Contents/Frameworks. Source: media-kit/libmpv-darwin-build (mpv 0.36, FFmpeg 6.0, libass 0.17.1, built without GPL parts).
+# "full" = every FFmpeg decoder, demuxer and protocol (the "default" flavour is a small subset), still without GPL code.
 # The archive is pinned by version and SHA-256. Must run on macOS (install_name_tool, codesign).
 set -euo pipefail
 OUT="${1:-libmpv-mac}"
 VERSION="v0.7.3"
-FLAVOR="macos-amd64-video-default"
-SHA256="0dc5fc4f33eb40ec8f114b47100e0c0ddf690445f47be4afc4b83dbedd3316a9"
+FLAVOR="macos-amd64-video-full"
+SHA256="a80df4079e8a15db2237993bd4787fdd87ecb1e3c36de5dd832f4e4385f77704"
 URL="https://github.com/media-kit/libmpv-darwin-build/releases/download/$VERSION/libmpv-libs_${VERSION}_${FLAVOR}.tar.gz"
 
 rm -rf "$OUT"; mkdir -p "$OUT"

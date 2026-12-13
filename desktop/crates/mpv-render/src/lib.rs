@@ -1428,9 +1428,19 @@ mod tests {
             )
             .unwrap();
 
+            // a small black grey-scale Y4M video written here (not every libmpv build has the lavfi generators)
+            let tmp_y4m = std::env::temp_dir().join("mirukana_test_black.y4m");
+            {
+                let mut data = b"YUV4MPEG2 W320 H240 F1:1 Ip A1:1 Cmono\n".to_vec();
+                for _ in 0..6 {
+                    data.extend_from_slice(b"FRAME\n");
+                    data.resize(data.len() + 320 * 240, 0);
+                }
+                std::fs::write(&tmp_y4m, data).unwrap();
+            }
             let cmd_load = c"loadfile";
-            let lavfi = c"av://lavfi:color=c=black:s=320x240:d=5";
-            let ptrs = [cmd_load.as_ptr(), lavfi.as_ptr(), ptr::null()];
+            let y4m_c = CString::new(tmp_y4m.to_str().unwrap()).unwrap();
+            let ptrs = [cmd_load.as_ptr(), y4m_c.as_ptr(), ptr::null()];
             assert!((vtable.command)(handle, ptrs.as_ptr()) >= 0);
 
             std::thread::sleep(std::time::Duration::from_millis(250));
@@ -1470,6 +1480,7 @@ mod tests {
 
             let _ = std::fs::remove_file(&tmp_jpg);
             let _ = std::fs::remove_file(&tmp_srt);
+            let _ = std::fs::remove_file(&tmp_y4m);
             (vtable.terminate_destroy)(handle);
 
             assert_eq!(decoded.trim(), "魔法の世界だよ");
