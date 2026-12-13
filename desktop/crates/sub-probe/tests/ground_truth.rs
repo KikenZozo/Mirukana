@@ -45,7 +45,9 @@ fn diff_bbox(a: &[u8], b: &[u8], w: usize, h: usize) -> Option<(f32, f32, f32, f
     any.then(|| (x0 as f32 / w as f32, y0 as f32 / h as f32, (x1 + 1) as f32 / w as f32, (y1 + 1) as f32 / h as f32))
 }
 
+// the macOS libmpv has no lavfi generator (no libavdevice): there the probe uses the Y4M file, tested below
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "this libmpv has no lavfi source")]
 fn the_probe_finds_the_same_text_area_as_a_real_render_over_the_video() {
     ground_truth(BlackSource::Lavfi);
 }
