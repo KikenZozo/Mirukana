@@ -315,7 +315,8 @@ impl Mpv {
         let init = (|| -> Result<(), MpvError> {
             // No user configuration or scripts: the same behaviour on every machine, and nothing the user installed can run.
             for (k, v) in [("config", "no"), ("load-scripts", "no"), ("ytdl", "no"), ("terminal", "no"), ("idle", "yes"), ("keep-open", "yes"), ("input-default-bindings", "yes"), ("input-vo-keyboard", "yes"), ("osc", "yes"), ("audio-display", "no"), ("alang", "ja,jpn,en"), ("slang", "ja,jpn")] {
-                set(k, v)?;
+                // some libmpv builds lack parts (no Lua: no `osc`, `ytdl`): a missing optional option is not an error
+                let _ = set(k, v);
             }
             if opts.headless {
                 set("vo", "null")?;
@@ -324,9 +325,9 @@ impl Mpv {
                 // no window: the picture goes to memory. Hardware decoding in its "copy" form is allowed (frames come back to the CPU anyway).
                 set("vo", "libmpv")?;
                 set("hwdec", "auto-copy-safe")?;
-                set("osc", "no")?;
-                set("input-default-bindings", "no")?;
-                set("input-vo-keyboard", "no")?;
+                let _ = set("osc", "no");
+                let _ = set("input-default-bindings", "no");
+                let _ = set("input-vo-keyboard", "no");
                 set("sub-visibility", "no")?;   // the page draws the subtitles (clickable); `sub-text` is still reported
             } else {
                 set("force-window", "yes")?;
