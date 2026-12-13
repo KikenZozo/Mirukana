@@ -1,6 +1,6 @@
 name: Mirukana desktop — release (Windows x64, macOS Intel x86_64)
 
-# Manual run: builds the egui + libmpv application in desktop/ and attaches the archives to a DRAFT PRERELEASE.
+# Manual run: builds the egui + libmpv application in desktop/ and attaches the archives to a PRERELEASE (published, not a draft).
 #   gh workflow run desktop-release.yml -f release_tag=mirukana-v5.0.0-rc1            (Windows x64 only)
 #   gh workflow run desktop-release.yml -f release_tag=mirukana-v5.0.0-rc1 -f macos=true   (+ macOS Intel, much slower)
 # Private build for personal use: no installer signing, no updater, no licence.
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Tag of the draft prerelease to create or update (e.g. mirukana-v5.0.0-rc1)"
+        description: "Tag of the prerelease to create or update (e.g. mirukana-v5.0.0-rc1)"
         required: true
       self_hosted:
         description: "Run the Windows jobs on the self-hosted Windows runner (labels: self-hosted, windows, x64) instead of GitHub's. Manual runs only."
@@ -173,6 +173,6 @@ jobs:
           TAG: ${{ inputs.release_tag }}
         run: |
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA" --title "$TAG" \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "$TAG" \
               --notes "Mirukana (private build). Windows x64 and macOS Intel. libmpv is bundled. Unsigned: on macOS, right-click Mirukana.app > Open the first time (or run: xattr -cr Mirukana.app)."
           gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
