@@ -11,3 +11,4 @@ serde.workspace = true
 egui.workspace = true
 glow.workspace = true
 libloading.workspace = true
+image.workspace = true

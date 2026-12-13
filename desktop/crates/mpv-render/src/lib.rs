@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 
 // Constantes C officielles de libmpv (client.h & render_gl.h)
 const MPV_FORMAT_STRING: c_int = 1;
+const MPV_FORMAT_NODE_MAP: c_int = 8;
+const MPV_FORMAT_BYTE_ARRAY: c_int = 9;
 const MPV_FORMAT_FLAG: c_int = 3;
 const MPV_FORMAT_INT64: c_int = 4;
 const MPV_FORMAT_DOUBLE: c_int = 5;
@@ -58,6 +60,95 @@ struct MpvOpenGlFbo {
 
 type MpvUpdateFn = unsafe extern "C" fn(cb_ctx: *mut c_void);
 
+/// `mpv_node` of libmpv's client API (only what `screenshot-raw` needs).
+#[repr(C)]
+struct MpvNode {
+    u: MpvNodeValue,
+    format: c_int,
+}
+
+#[repr(C)]
+union MpvNodeValue {
+    string: *mut c_char,
+    flag: c_int,
+    int64: i64,
+    double_: c_double,
+    list: *mut MpvNodeList,
+    ba: *mut MpvByteArray,
+}
+
+#[repr(C)]
+struct MpvNodeList {
+    num: c_int,
+    values: *mut MpvNode,
+    keys: *mut *mut c_char,
+}
+
+#[repr(C)]
+struct MpvByteArray {
+    data: *mut c_void,
+    size: usize,
+}
+
+/// Takes the current video frame (no subtitles, no interface) with mpv's `screenshot-raw` and encodes it as a JPEG here. mpv's own
+/// encoders are not in every libmpv build (the macOS one has none), the raw pixels always are.
+unsafe fn screenshot_raw_jpeg(vtable: &MpvVTable, handle: *mut c_void) -> Result<Vec<u8>> {
+    let args = [c"screenshot-raw".as_ptr(), c"video".as_ptr(), ptr::null()];
+    let mut node = MpvNode { u: MpvNodeValue { flag: 0 }, format: 0 };
+    let rc = unsafe { (vtable.command_ret)(handle, args.as_ptr(), &mut node) };
+    if rc < 0 {
+        bail!("mpv screenshot-raw failed (code {rc})");
+    }
+    let result = (|| -> Result<(u32, u32, usize, String, Vec<u8>)> {
+        if node.format != MPV_FORMAT_NODE_MAP {
+            bail!("screenshot-raw returned an unexpected value");
+        }
+        let list = unsafe { &*node.u.list };
+        let (mut w, mut h, mut stride) = (0i64, 0i64, 0i64);
+        let mut format = String::new();
+        let mut data: Vec<u8> = Vec::new();
+        for i in 0..list.num.max(0) as usize {
+            let key = unsafe { CStr::from_ptr(*list.keys.add(i)) }.to_string_lossy().into_owned();
+            let v = unsafe { &*list.values.add(i) };
+            match (key.as_str(), v.format) {
+                ("w", MPV_FORMAT_INT64) => w = unsafe { v.u.int64 },
+                ("h", MPV_FORMAT_INT64) => h = unsafe { v.u.int64 },
+                ("stride", MPV_FORMAT_INT64) => stride = unsafe { v.u.int64 },
+                ("format", MPV_FORMAT_STRING) => format = unsafe { CStr::from_ptr(v.u.string) }.to_string_lossy().into_owned(),
+                ("data", MPV_FORMAT_BYTE_ARRAY) => {
+                    let ba = unsafe { &*v.u.ba };
+                    data = unsafe { std::slice::from_raw_parts(ba.data as *const u8, ba.size) }.to_vec();
+                }
+                _ => {}
+            }
+        }
+        if w <= 0 || h <= 0 || stride < w * 4 || data.len() < (stride * h) as usize {
+            bail!("screenshot-raw returned an empty or inconsistent picture ({w}x{h}, stride {stride}, {} bytes)", data.len());
+        }
+        Ok((w as u32, h as u32, stride as usize, format, data))
+    })();
+    unsafe { (vtable.free_node_contents)(&mut node) };
+    let (w, h, stride, format, data) = result?;
+    // "bgr0" is mpv's default for screenshot-raw; "rgb0" would only swap the channels
+    let blue_first = format != "rgb0";
+    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+    for y in 0..h as usize {
+        let row = &data[y * stride..y * stride + w as usize * 4];
+        for px in row.chunks_exact(4) {
+            if blue_first {
+                rgb.extend_from_slice(&[px[2], px[1], px[0]]);
+            } else {
+                rgb.extend_from_slice(&[px[0], px[1], px[2]]);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88)
+        .encode(&rgb, w, h, image::ExtendedColorType::Rgb8)
+        .map_err(|e| anyhow!("JPEG encoding failed: {e}"))?;
+    Ok(out)
+}
+
 struct MpvVTable {
     _lib: Library,
     create: unsafe extern "C" fn() -> *mut c_void,
@@ -66,6 +157,8 @@ struct MpvVTable {
     set_option_string:
         unsafe extern "C" fn(ctx: *mut c_void, name: *const c_char, data: *const c_char) -> c_int,
     command: unsafe extern "C" fn(ctx: *mut c_void, args: *const *const c_char) -> c_int,
+    command_ret: unsafe extern "C" fn(ctx: *mut c_void, args: *const *const c_char, result: *mut MpvNode) -> c_int,
+    free_node_contents: unsafe extern "C" fn(node: *mut MpvNode),
     set_property: unsafe extern "C" fn(
         ctx: *mut c_void,
         name: *const c_char,
@@ -113,6 +206,8 @@ impl MpvVTable {
                             terminate_destroy: *lib.get(b"mpv_terminate_destroy\0")?,
                             set_option_string: *lib.get(b"mpv_set_option_string\0")?,
                             command: *lib.get(b"mpv_command\0")?,
+                            command_ret: *lib.get(b"mpv_command_ret\0")?,
+                            free_node_contents: *lib.get(b"mpv_free_node_contents\0")?,
                             set_property: *lib.get(b"mpv_set_property\0")?,
                             set_property_string: *lib.get(b"mpv_set_property_string\0")?,
                             get_property: *lib.get(b"mpv_get_property\0")?,
@@ -639,8 +734,11 @@ impl MpvGlPlayer {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
-        // Some libmpv builds (the macOS one) have no JPEG encoder: then the capture is a PNG (the card code names the file after
-        // what the bytes really are).
+        match unsafe { screenshot_raw_jpeg(&self.vtable, self.mpv_handle) } {
+            Ok(jpg) => return Ok(jpg),
+            Err(e) => log::warn!("raw screenshot failed ({e}); trying mpv's own encoder"),
+        }
+        // fallback: mpv's own encoder (JPEG, or PNG when the build has no JPEG encoder; the card code names the file after its content)
         let mut tmp_path = std::path::PathBuf::new();
         let mut last_rc = 0;
         for fmt in ["jpg", "png"] {
@@ -1362,24 +1460,11 @@ mod tests {
                 }
             }
 
-            // Tester également `screenshot-to-file` en mode "video" (JPEG, ou PNG quand le build n'a pas d'encodeur JPEG)
-            let tmp_jpg = std::env::temp_dir().join("mirukana_test_frame.img");
-            let jpg_c = CString::new(tmp_jpg.to_str().unwrap()).unwrap();
-            let mut shot_rc = -1;
-            for fmt in [c"jpg", c"png"] {
-                assert!((vtable.set_property_string)(handle, c"screenshot-format".as_ptr(), fmt.as_ptr()) >= 0);
-                let shot_ptrs = [
-                    c"screenshot-to-file".as_ptr(),
-                    jpg_c.as_ptr(),
-                    c"video".as_ptr(),
-                    ptr::null(),
-                ];
-                shot_rc = (vtable.command)(handle, shot_ptrs.as_ptr());
-                if shot_rc >= 0 {
-                    break;
-                }
-            }
-            assert!(shot_rc >= 0, "screenshot-to-file rc={shot_rc}");
+            // Capture d'une image vidéo : pixels bruts de libmpv encodés en JPEG ici (marche même sans encodeur dans libmpv)
+            let tmp_jpg = std::env::temp_dir().join("mirukana_test_frame.jpg");
+            let jpg = screenshot_raw_jpeg(&vtable, handle).expect("screenshot-raw");
+            assert_eq!(&jpg[0..2], &[0xFF, 0xD8], "a JPEG starts with FF D8");
+            std::fs::write(&tmp_jpg, &jpg).unwrap();
             let shot_bytes = std::fs::read(&tmp_jpg).unwrap_or_default();
             assert!(shot_bytes.len() > 100, "JPEG screenshot should not be empty");
 
