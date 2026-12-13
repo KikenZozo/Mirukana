@@ -639,19 +639,27 @@ impl MpvGlPlayer {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
-        let tmp_path = std::env::temp_dir().join(format!("mirukana_shot_{stamp}.jpg"));
-        let path_str = tmp_path
-            .to_str()
-            .ok_or_else(|| anyhow!("Non-UTF-8 temporary path"))?;
-
-        let cmd = c"screenshot-to-file";
-        let arg_path = CString::new(path_str)?;
-        let mode = c"video";
-        let ptrs = [cmd.as_ptr(), arg_path.as_ptr(), mode.as_ptr(), ptr::null()];
-
-        let rc = unsafe { (self.vtable.command)(self.mpv_handle, ptrs.as_ptr()) };
-        if rc < 0 {
-            bail!("mpv video screenshot failed (code {rc})");
+        // Some libmpv builds (the macOS one) have no JPEG encoder: then the capture is a PNG (the card code names the file after
+        // what the bytes really are).
+        let mut tmp_path = std::path::PathBuf::new();
+        let mut last_rc = 0;
+        for fmt in ["jpg", "png"] {
+            self.set_prop_str("screenshot-format", fmt);
+            tmp_path = std::env::temp_dir().join(format!("mirukana_shot_{stamp}.{fmt}"));
+            let path_str = tmp_path
+                .to_str()
+                .ok_or_else(|| anyhow!("Non-UTF-8 temporary path"))?;
+            let cmd = c"screenshot-to-file";
+            let arg_path = CString::new(path_str)?;
+            let mode = c"video";
+            let ptrs = [cmd.as_ptr(), arg_path.as_ptr(), mode.as_ptr(), ptr::null()];
+            last_rc = unsafe { (self.vtable.command)(self.mpv_handle, ptrs.as_ptr()) };
+            if last_rc >= 0 {
+                break;
+            }
+        }
+        if last_rc < 0 {
+            bail!("mpv video screenshot failed (code {last_rc})");
         }
 
         let bytes = std::fs::read(&tmp_path)
@@ -1354,16 +1362,23 @@ mod tests {
                 }
             }
 
-            // Tester également `screenshot-to-file` en mode "video"
-            let tmp_jpg = std::env::temp_dir().join("mirukana_test_frame.jpg");
+            // Tester également `screenshot-to-file` en mode "video" (JPEG, ou PNG quand le build n'a pas d'encodeur JPEG)
+            let tmp_jpg = std::env::temp_dir().join("mirukana_test_frame.img");
             let jpg_c = CString::new(tmp_jpg.to_str().unwrap()).unwrap();
-            let shot_ptrs = [
-                c"screenshot-to-file".as_ptr(),
-                jpg_c.as_ptr(),
-                c"video".as_ptr(),
-                ptr::null(),
-            ];
-            let shot_rc = (vtable.command)(handle, shot_ptrs.as_ptr());
+            let mut shot_rc = -1;
+            for fmt in [c"jpg", c"png"] {
+                assert!((vtable.set_property_string)(handle, c"screenshot-format".as_ptr(), fmt.as_ptr()) >= 0);
+                let shot_ptrs = [
+                    c"screenshot-to-file".as_ptr(),
+                    jpg_c.as_ptr(),
+                    c"video".as_ptr(),
+                    ptr::null(),
+                ];
+                shot_rc = (vtable.command)(handle, shot_ptrs.as_ptr());
+                if shot_rc >= 0 {
+                    break;
+                }
+            }
             assert!(shot_rc >= 0, "screenshot-to-file rc={shot_rc}");
             let shot_bytes = std::fs::read(&tmp_jpg).unwrap_or_default();
             assert!(shot_bytes.len() > 100, "JPEG screenshot should not be empty");
@@ -1384,8 +1399,34 @@ mod tests {
         let tmp_wav = std::env::temp_dir().join("mirukana_test_audio.wav");
         let _ = std::fs::remove_file(&tmp_wav);
 
+        // the input is a WAV written here: not every libmpv build has the `sine` generator
+        let src = std::env::temp_dir().join("mirukana_test_source.wav");
+        {
+            let rate = 44_100u32;
+            let n = rate * 2;
+            let mut data: Vec<u8> = Vec::new();
+            for i in 0..n {
+                let v = ((i as f32 / rate as f32 * 440.0 * std::f32::consts::TAU).sin() * 12_000.0) as i16;
+                data.extend_from_slice(&v.to_le_bytes());
+            }
+            let mut f = Vec::new();
+            f.extend_from_slice(b"RIFF");
+            f.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+            f.extend_from_slice(b"WAVEfmt ");
+            f.extend_from_slice(&16u32.to_le_bytes());
+            f.extend_from_slice(&1u16.to_le_bytes()); // PCM
+            f.extend_from_slice(&1u16.to_le_bytes()); // mono
+            f.extend_from_slice(&rate.to_le_bytes());
+            f.extend_from_slice(&(rate * 2).to_le_bytes());
+            f.extend_from_slice(&2u16.to_le_bytes());
+            f.extend_from_slice(&16u16.to_le_bytes());
+            f.extend_from_slice(b"data");
+            f.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            f.extend_from_slice(&data);
+            std::fs::write(&src, f).unwrap();
+        }
         extract_audio_wav_standalone(
-            Path::new("av://lavfi:sine=frequency=440:duration=2"),
+            &src,
             &tmp_wav,
             Some((0.2, 1.2)),
             16_000,

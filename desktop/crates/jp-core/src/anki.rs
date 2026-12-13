@@ -362,7 +362,9 @@ impl AnkiClient {
             && let Some(jpg_bytes) = &card.screenshot_jpg
             && !jpg_bytes.is_empty()
         {
-            let filename = format!("mirukana_{ts}.jpg");
+            // the capture is a JPEG, or a PNG when the video library has no JPEG encoder: name the file after its content
+            let ext = if jpg_bytes.starts_with(&[0x89, b'P', b'N', b'G']) { "png" } else { "jpg" };
+            let filename = format!("mirukana_{ts}.{ext}");
             let stored_name = self.store_media_bytes(&filename, jpg_bytes)?;
             img_tag = format!("<img src=\"{stored_name}\">");
         }
