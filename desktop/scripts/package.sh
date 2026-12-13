@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Packages the release build into desktop/dist/. TARGET (rust target triple) and NAME come from the environment.
 #   Windows : <NAME>.zip   = Mirukana.exe + libmpv-2.dll + mirukana_vocab.sqlite3 + LICENSE
-#   macOS   : <NAME>.tar.gz = Mirukana.app (binary + dictionary + Info.plist) — libmpv from Homebrew (brew install mpv)
+#   macOS   : <NAME>.tar.gz = Mirukana.app (binary + dictionary + Info.plist + libmpv in Contents/Frameworks, from scripts/fetch_libmpv_macos.sh)
 set -euo pipefail
 : "${TARGET:?}"; : "${NAME:?}"
 VERSION=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')
@@ -20,6 +20,10 @@ case "$TARGET" in
     APP="dist/Mirukana.app"; rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
     cp "$BIN" "$APP/Contents/MacOS/Mirukana"
     cp mirukana_vocab.sqlite3 LICENSE "$APP/Contents/Resources/"
+    # libmpv and its libraries travel inside the bundle (the application looks in ../Frameworks next to its binary)
+    mkdir -p "$APP/Contents/Frameworks"
+    cp libmpv-mac/*.dylib "$APP/Contents/Frameworks/"
+    cp libmpv-mac/LIBMPV-NOTICE.txt "$APP/Contents/Resources/"
     cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

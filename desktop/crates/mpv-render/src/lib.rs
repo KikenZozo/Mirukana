@@ -136,7 +136,7 @@ impl MpvVTable {
         }
 
         bail!(
-            "libmpv not found ({last_err}). Windows: place `libmpv-2.dll` next to Mirukana.exe (scripts/setup-libmpv.ps1). macOS: `brew install mpv`. Linux: install libmpv2."
+            "libmpv not found ({last_err}). Windows: place `libmpv-2.dll` next to Mirukana.exe (scripts/setup-libmpv.ps1). macOS: the application bundle ships it in Contents/Frameworks (or `brew install mpv`). Linux: install libmpv2."
         )
     }
 }
