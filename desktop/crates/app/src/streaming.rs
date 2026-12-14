@@ -15,8 +15,8 @@ use eframe::egui::{
     TextureOptions, Ui, Vec2,
 };
 use mirukana_stream::{
-    Candidate, CatalogAnime, SourceKind, StreamEngine, StreamInfo, StreamPrefs, StreamProgress,
-    TorrentSubFile, fetch_anime_by_id, home_rows, rank_candidates, search_anime, search_sources,
+    Candidate, CatalogAnime, CategoryRow, SourceKind, StreamEngine, StreamInfo, StreamPrefs, StreamProgress,
+    TorrentSubFile, category_page, fetch_anime_by_id, genre_rows, home_rows, rank_candidates, search_anime, search_sources,
 };
 use mirukana_sub_engine::online::{SubQuery, auto_find_japanese_sub};
 use serde::{Deserialize, Serialize};
@@ -85,7 +85,20 @@ mod browse;
 pub use browse::DiscoverOutput;
 
 type EngineSlot = Arc<Mutex<Option<Arc<StreamEngine>>>>;
-type HomeRows = Vec<(String, Vec<CatalogAnime>)>;
+type HomeRows = Vec<CategoryRow>;
+
+/// The "Voir tout" page of one category: a grid that grows 30 titles at a time.
+pub struct CategoryView {
+    pub key: &'static str,
+    pub title: &'static str,
+    pub items: Vec<CatalogAnime>,
+    next_page: u32,
+    has_next: bool,
+    rx: Option<Receiver<Result<(Vec<CatalogAnime>, bool), String>>>,
+}
+
+/// Home rows arrive in two batches: the base rows first (`true` = replace), then the genre rows.
+type RowsMsg = (bool, Result<HomeRows, String>);
 
 pub struct StreamState {
     engine: EngineSlot,
@@ -104,7 +117,8 @@ pub struct StreamState {
     results: Vec<CatalogAnime>,
     rows: HomeRows,
     catalog_busy: bool,
-    rows_rx: Option<Receiver<Result<HomeRows, String>>>,
+    rows_rx: Option<Receiver<RowsMsg>>,
+    category: Option<CategoryView>,
     search_rx: Option<Receiver<Result<Vec<CatalogAnime>, String>>>,
     detail_rx: Option<Receiver<Result<CatalogAnime, String>>>,
     pub detail: Option<CatalogAnime>,
@@ -157,6 +171,7 @@ impl StreamState {
             rows: Vec::new(),
             catalog_busy: false,
             rows_rx: None,
+            category: None,
             search_rx: None,
             detail_rx: None,
             detail: None,
@@ -213,7 +228,35 @@ impl StreamState {
         self.rows_rx = Some(rx);
         let ctx = ctx.clone();
         thread::spawn(move || {
-            let _ = tx.send(home_rows().map_err(|e| e.to_string()));
+            let base = home_rows().map_err(|e| e.to_string());
+            let ok = base.is_ok();
+            let _ = tx.send((true, base));
+            ctx.request_repaint();
+            if ok {
+                let _ = tx.send((false, genre_rows().map_err(|e| e.to_string())));
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    /// Opens the full grid of a category ("Voir tout") and fetches its first page.
+    fn open_category(&mut self, ctx: &egui::Context, key: &'static str, title: &'static str) {
+        self.category = Some(CategoryView { key, title, items: Vec::new(), next_page: 1, has_next: true, rx: None });
+        self.more_category(ctx);
+    }
+
+    /// Fetches the next page of the open category, unless one is already on its way.
+    fn more_category(&mut self, ctx: &egui::Context) {
+        let Some(cv) = &mut self.category else { return };
+        if cv.rx.is_some() || !cv.has_next {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        cv.rx = Some(rx);
+        let (key, page) = (cv.key, cv.next_page);
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(category_page(key, page).map_err(|e| e.to_string()));
             ctx.request_repaint();
         });
     }
@@ -225,6 +268,7 @@ impl StreamState {
             return;
         }
         self.search_active = true;
+        self.category = None;
         self.catalog_busy = true;
         let (tx, rx) = mpsc::channel();
         self.search_rx = Some(rx);
@@ -458,17 +502,43 @@ impl StreamState {
     pub fn poll(&mut self, ctx: &egui::Context, dt: f64, jimaku_key: &str) -> Vec<StreamEvent> {
         let mut out = Vec::new();
 
-        if let Some(rx) = &self.rows_rx
+        while let Some(rx) = &self.rows_rx {
+            match rx.try_recv() {
+                Ok((replace, res)) => {
+                    match res {
+                        Ok(rows) if replace => self.rows = rows,
+                        Ok(rows) => self.rows.extend(rows),
+                        Err(e) if replace => {
+                            self.loaded_home = false; // allow a retry when the view is shown again
+                            out.push(StreamEvent::Toast(format!("AniList indisponible : {e}")));
+                        }
+                        Err(_) => {} // the base rows are already on screen; the genre rows are a bonus
+                    }
+                    self.catalog_busy = self.search_rx.is_some();
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.rows_rx = None;
+                    self.catalog_busy = self.search_rx.is_some();
+                }
+            }
+        }
+        if let Some(cv) = &mut self.category
+            && let Some(rx) = &cv.rx
             && let Ok(res) = rx.try_recv()
         {
-            self.rows_rx = None;
-            self.catalog_busy = self.search_rx.is_some();
+            cv.rx = None;
             match res {
-                Ok(rows) => self.rows = rows,
-                Err(e) => {
-                    self.loaded_home = false; // allow a retry when the view is shown again
-                    out.push(StreamEvent::Toast(format!("AniList indisponible : {e}")));
+                Ok((items, has_next)) => {
+                    for a in items {
+                        if !cv.items.iter().any(|b| b.id == a.id) {
+                            cv.items.push(a);
+                        }
+                    }
+                    cv.has_next = has_next;
+                    cv.next_page += 1;
                 }
+                Err(e) => out.push(StreamEvent::Toast(format!("AniList indisponible : {e}"))),
             }
         }
         if let Some(rx) = &self.search_rx
@@ -956,7 +1026,7 @@ mod visual {
         // 1. Home with real catalog data and images
         pump(&mut h, 40_000, |f| f.stream.textures.len() >= 40 && !f.stream.rows.is_empty());
         // pretend the user already watched something
-        let first = h.state().stream.rows.first().and_then(|(_, v)| v.get(1)).cloned();
+        let first = h.state().stream.rows.first().and_then(|r| r.items.get(1)).cloned();
         if let Some(a) = first {
             h.state_mut().recent = vec![RecentEntry { anime: a, episode: 4, updated_at: 0 }];
         }

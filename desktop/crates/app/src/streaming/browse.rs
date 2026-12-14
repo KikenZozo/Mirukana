@@ -191,6 +191,8 @@ impl StreamState {
             scrolled = self.render_detail(&ctx, ui, &anime, watch_progress, &mut out);
         } else if self.search_active {
             scrolled = self.render_search(&ctx, ui, &mut out, &mut open);
+        } else if self.category.is_some() {
+            scrolled = self.render_category(&ctx, ui, &mut open);
         } else {
             scrolled = self.render_home(&ctx, ui, recent, watch_progress, &mut out, &mut open);
         }
@@ -201,6 +203,7 @@ impl StreamState {
         if nav.home {
             self.detail = None;
             self.search_active = false;
+            self.category = None;
             self.query.clear();
         }
         if nav.search {
@@ -326,8 +329,8 @@ impl StreamState {
         if let Some(r) = recent.first() {
             v.push(HeroItem { anime: r.anime.clone(), episode: r.episode, resume: true, rank: 0 });
         }
-        if let Some((_, items)) = self.rows.first() {
-            for (i, a) in items.iter().filter(|a| !a.banner_url.is_empty()).take(5).enumerate() {
+        if let Some(row) = self.rows.first() {
+            for (i, a) in row.items.iter().filter(|a| !a.banner_url.is_empty()).take(5).enumerate() {
                 if recent.first().is_some_and(|r| r.anime.id == a.id) {
                     continue;
                 }
@@ -384,12 +387,20 @@ impl StreamState {
                     }
                 }
                 let rows = std::mem::take(&mut self.rows);
-                for (title, items) in &rows {
-                    if let Some(a) = self.row(ctx, ui, title, items) {
+                let mut see_all = None;
+                for r in &rows {
+                    let (clicked, all) = self.row(ctx, ui, r.title, &r.items);
+                    if let Some(a) = clicked {
                         *open = Some(a);
+                    }
+                    if all {
+                        see_all = Some((r.key, r.title));
                     }
                 }
                 self.rows = rows;
+                if let Some((key, title)) = see_all {
+                    self.open_category(ctx, key, title);
+                }
 
                 if self.rows.is_empty() && !self.catalog_busy {
                     ui.add_space(60.0);
@@ -525,15 +536,16 @@ impl StreamState {
 
     // ------------------------------------------------------------------ poster rows
 
-    fn row(&mut self, ctx: &egui::Context, ui: &mut Ui, title: &str, items: &[CatalogAnime]) -> Option<CatalogAnime> {
+    /// A poster row. Returns the clicked title and whether "Voir tout" was clicked.
+    fn row(&mut self, ctx: &egui::Context, ui: &mut Ui, title: &str, items: &[CatalogAnime]) -> (Option<CatalogAnime>, bool) {
         let mut clicked = None;
-        self.row_scroll(ctx, ui, title, items.len(), |this, ui, i| {
+        let see_all = self.row_scroll(ctx, ui, title, items.len(), true, |this, ui, i| {
             let a = &items[i];
             if this.card(ctx, ui, a, Vec2::new(CARD_W, CARD_H), CardKind::Plain).clicked() {
                 clicked = Some(a.clone());
             }
         });
-        clicked
+        (clicked, see_all)
     }
 
     fn row_resume(
@@ -544,7 +556,7 @@ impl StreamState {
         entries: &[(&CatalogAnime, u32, Option<f32>)],
     ) -> Option<(CatalogAnime, u32)> {
         let mut clicked = None;
-        self.row_scroll(ctx, ui, title, entries.len(), |this, ui, i| {
+        self.row_scroll(ctx, ui, title, entries.len(), false, |this, ui, i| {
             let (a, ep, frac) = &entries[i];
             if this.card(ctx, ui, a, Vec2::new(CARD_W, CARD_H), CardKind::Resume(*ep, *frac)).clicked() {
                 clicked = Some(((*a).clone(), *ep));
@@ -560,10 +572,25 @@ impl StreamState {
         ui: &mut Ui,
         title: &str,
         count: usize,
+        with_see_all: bool,
         mut item: impl FnMut(&mut Self, &mut Ui, usize),
-    ) {
+    ) -> bool {
         ui.add_space(22.0);
-        ui.label(RichText::new(title).size(21.0).strong().color(TEXT_MAIN));
+        let mut see_all = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(title).size(21.0).strong().color(TEXT_MAIN));
+            if with_see_all {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let r = ui
+                        .add(egui::Label::new(RichText::new("Voir tout ›").size(14.5).strong().color(ACCENT_PRIMARY)).sense(Sense::click()))
+                        .on_hover_text("Afficher toute la catégorie");
+                    if r.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    see_all = r.clicked();
+                });
+            }
+        });
         ui.add_space(10.0);
 
         let mut area = ScrollArea::horizontal()
@@ -614,6 +641,7 @@ impl StreamState {
                 }
             }
         }
+        see_all
     }
 
     /// A poster card with hover pop-out information.
@@ -753,6 +781,65 @@ impl StreamState {
                 ui.add_space(40.0);
             });
             self.results = items;
+        });
+        res.state.clamped_offset().y
+    }
+
+    /// "Voir tout": the whole category as a grid, 30 more titles per click on "Charger plus".
+    fn render_category(&mut self, ctx: &egui::Context, ui: &mut Ui, open: &mut Option<CatalogAnime>) -> f32 {
+        let res = ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.add_space(NAV_H + 14.0);
+            let Some(cv) = self.category.take() else { return };
+            let mut back = false;
+            let mut more = false;
+            egui::Frame::NONE.inner_margin(Margin::symmetric(PAD as i8, 0)).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let r = ui.add(egui::Label::new(RichText::new("‹ Parcourir").size(14.5).strong().color(ACCENT_PRIMARY)).sense(Sense::click()));
+                    if r.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    back = r.clicked();
+                });
+                ui.add_space(6.0);
+                ui.label(RichText::new(cv.title).size(26.0).strong().color(TEXT_MAIN));
+                ui.add_space(14.0);
+
+                let gap = 16.0;
+                let avail = ui.available_width();
+                let cols = (((avail + gap) / (CARD_W + gap)).floor() as usize).max(1);
+                let w = (avail - gap * (cols as f32 - 1.0)) / cols as f32;
+                let h = w * CARD_H / CARD_W;
+                for chunk in cv.items.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for a in chunk {
+                            if self.card(ctx, ui, a, Vec2::new(w, h), CardKind::Titled).clicked() {
+                                *open = Some(a.clone());
+                            }
+                        }
+                    });
+                    ui.add_space(gap);
+                }
+                ui.add_space(8.0);
+                if cv.rx.is_some() {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new("Chargement…").color(TEXT_MUTED));
+                    });
+                } else if cv.has_next {
+                    if pill(ui, "Charger plus", Pill::Light, false).clicked() {
+                        more = true;
+                    }
+                } else if cv.items.is_empty() {
+                    ui.label(RichText::new("Rien à afficher pour cette catégorie.").size(16.0).color(TEXT_MUTED));
+                }
+                ui.add_space(50.0);
+            });
+            self.category = (!back).then_some(cv);
+            if more {
+                self.more_category(ctx);
+            }
         });
         res.state.clamped_offset().y
     }

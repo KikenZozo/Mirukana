@@ -143,35 +143,101 @@ pub fn fetch_anime_by_id(id: u32) -> Result<CatalogAnime> {
     parse_media(&v["data"]["Media"]).context("Anime not found on AniList")
 }
 
-/// Netflix-style home rows, fetched with a single GraphQL request.
-pub fn home_rows() -> Result<Vec<(String, Vec<CatalogAnime>)>> {
-    let row = |alias: &str, args: &str| {
-        format!("{alias}: Page(page:1, perPage:20) {{ media(type: ANIME, isAdult: false, {args}) {{ {FIELDS} }} }}")
-    };
+/// A browsable category of the catalogue: a home row and, behind its "Voir tout" button, a full paged grid.
+#[derive(Debug, Clone, Copy)]
+pub struct Category {
+    /// GraphQL alias and identifier (letters, digits, underscore only).
+    pub key: &'static str,
+    pub title: &'static str,
+    /// AniList `media(...)` arguments that select the category (filter + sort).
+    args: &'static str,
+}
+
+/// A loaded category row.
+#[derive(Debug, Clone)]
+pub struct CategoryRow {
+    pub key: &'static str,
+    pub title: &'static str,
+    pub items: Vec<CatalogAnime>,
+}
+
+/// First rows of the home page.
+pub const BASE_CATEGORIES: [Category; 4] = [
+    Category { key: "trending", title: "Tendances", args: "sort: TRENDING_DESC" },
+    Category { key: "airing", title: "En cours de diffusion", args: "status: RELEASING, sort: POPULARITY_DESC" },
+    Category { key: "popular", title: "Les plus populaires", args: "sort: POPULARITY_DESC" },
+    Category { key: "top", title: "Les mieux notés", args: "format: TV, sort: SCORE_DESC" },
+];
+
+/// Demographics (AniList tags), then genres, most popular first.
+pub const GENRE_CATEGORIES: [Category; 20] = [
+    Category { key: "shounen", title: "Shōnen", args: "tag: \"Shounen\", sort: POPULARITY_DESC" },
+    Category { key: "isekai", title: "Isekai", args: "tag: \"Isekai\", sort: POPULARITY_DESC" },
+    Category { key: "seinen", title: "Seinen", args: "tag: \"Seinen\", sort: POPULARITY_DESC" },
+    Category { key: "shoujo", title: "Shōjo", args: "tag: \"Shoujo\", sort: POPULARITY_DESC" },
+    Category { key: "josei", title: "Josei", args: "tag: \"Josei\", sort: POPULARITY_DESC" },
+    Category { key: "action", title: "Action", args: "genre: \"Action\", sort: POPULARITY_DESC" },
+    Category { key: "adventure", title: "Aventure", args: "genre: \"Adventure\", sort: POPULARITY_DESC" },
+    Category { key: "comedy", title: "Comédie", args: "genre: \"Comedy\", sort: POPULARITY_DESC" },
+    Category { key: "romance", title: "Romance", args: "genre: \"Romance\", sort: POPULARITY_DESC" },
+    Category { key: "fantasy", title: "Fantasy", args: "genre: \"Fantasy\", sort: POPULARITY_DESC" },
+    Category { key: "scifi", title: "Science-fiction", args: "genre: \"Sci-Fi\", sort: POPULARITY_DESC" },
+    Category { key: "slice_of_life", title: "Tranche de vie", args: "genre: \"Slice of Life\", sort: POPULARITY_DESC" },
+    Category { key: "sports", title: "Sport", args: "genre: \"Sports\", sort: POPULARITY_DESC" },
+    Category { key: "mecha", title: "Mecha", args: "genre: \"Mecha\", sort: POPULARITY_DESC" },
+    Category { key: "supernatural", title: "Surnaturel", args: "genre: \"Supernatural\", sort: POPULARITY_DESC" },
+    Category { key: "mystery", title: "Mystère", args: "genre: \"Mystery\", sort: POPULARITY_DESC" },
+    Category { key: "psychological", title: "Psychologique", args: "genre: \"Psychological\", sort: POPULARITY_DESC" },
+    Category { key: "horror", title: "Horreur", args: "genre: \"Horror\", sort: POPULARITY_DESC" },
+    Category { key: "drama", title: "Drame", args: "genre: \"Drama\", sort: POPULARITY_DESC" },
+    Category { key: "music", title: "Musique", args: "genre: \"Music\", sort: POPULARITY_DESC" },
+];
+
+pub fn category(key: &str) -> Option<Category> {
+    BASE_CATEGORIES.iter().chain(GENRE_CATEGORIES.iter()).find(|c| c.key == key).copied()
+}
+
+fn media_list(v: &Value) -> Vec<CatalogAnime> {
+    v["media"].as_array().map(|a| a.iter().filter_map(parse_media).collect()).unwrap_or_default()
+}
+
+/// Several categories' first rows, fetched with a single GraphQL request (one alias per category).
+fn rows_of(categories: &[Category]) -> Result<Vec<CategoryRow>> {
+    let body: String = categories
+        .iter()
+        .map(|c| format!("{}: Page(page:1, perPage:20) {{ media(type: ANIME, isAdult: false, {}) {{ {FIELDS} }} }} ", c.key, c.args))
+        .collect();
+    let v = anilist(&format!("query {{ {body} }}"), json!({}))?;
+    Ok(categories
+        .iter()
+        .filter_map(|c| {
+            let items = media_list(&v["data"][c.key]);
+            (!items.is_empty()).then_some(CategoryRow { key: c.key, title: c.title, items })
+        })
+        .collect())
+}
+
+/// Netflix-style home rows (trending, airing, popular, top rated).
+pub fn home_rows() -> Result<Vec<CategoryRow>> {
+    rows_of(&BASE_CATEGORIES)
+}
+
+/// The demographic / genre rows shown under the base rows.
+pub fn genre_rows() -> Result<Vec<CategoryRow>> {
+    rows_of(&GENRE_CATEGORIES)
+}
+
+/// One page (30 titles) of a category, for the "Voir tout" grid; the flag tells whether another page exists.
+pub fn category_page(key: &str, page_no: u32) -> Result<(Vec<CatalogAnime>, bool)> {
+    let c = category(key).with_context(|| format!("unknown category {key}"))?;
     let q = format!(
-        "query {{ {} {} {} {} }}",
-        row("trending", "sort: TRENDING_DESC"),
-        row("airing", "status: RELEASING, sort: POPULARITY_DESC"),
-        row("popular", "sort: POPULARITY_DESC"),
-        row("top", "format: TV, sort: SCORE_DESC"),
+        "query($page:Int){{ Page(page:$page, perPage:30) {{ pageInfo {{ hasNextPage }} \
+         media(type: ANIME, isAdult: false, {}) {{ {FIELDS} }} }} }}",
+        c.args
     );
-    let v = anilist(&q, json!({}))?;
-    let mut out = Vec::new();
-    for (key, title) in [
-        ("trending", "Tendances"),
-        ("airing", "En cours de diffusion"),
-        ("popular", "Les plus populaires"),
-        ("top", "Les mieux notés"),
-    ] {
-        let items: Vec<CatalogAnime> = v["data"][key]["media"]
-            .as_array()
-            .map(|a| a.iter().filter_map(parse_media).collect())
-            .unwrap_or_default();
-        if !items.is_empty() {
-            out.push((title.to_string(), items));
-        }
-    }
-    Ok(out)
+    let v = anilist(&q, json!({ "page": page_no.max(1) }))?;
+    let page = &v["data"]["Page"];
+    Ok((media_list(page), page["pageInfo"]["hasNextPage"].as_bool().unwrap_or(false)))
 }
 
 /// Latin-script text that is clearly French: a French accent, or a word that exists in French and not in
@@ -233,5 +299,28 @@ mod title_tests {
         assert!(looks_french("Les Rôdeurs de la nuit"));
         assert!(looks_french("L'Attaque des Titans"));
         assert!(looks_french("Les Chevaliers du Zodiaque"));
+    }
+}
+
+#[cfg(test)]
+mod category_tests {
+    use super::*;
+
+    #[test]
+    fn keys_are_unique_graphql_names() {
+        let all: Vec<_> = BASE_CATEGORIES.iter().chain(GENRE_CATEGORIES.iter()).collect();
+        for (i, c) in all.iter().enumerate() {
+            assert!(c.key.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_'), "{}", c.key);
+            assert!(all[i + 1..].iter().all(|d| d.key != c.key), "duplicate {}", c.key);
+            assert!(category(c.key).is_some());
+        }
+        assert!(category("nope").is_none());
+    }
+
+    #[test]
+    fn every_category_has_a_sort() {
+        for c in BASE_CATEGORIES.iter().chain(GENRE_CATEGORIES.iter()) {
+            assert!(c.args.contains("sort:"), "{}", c.key);
+        }
     }
 }
