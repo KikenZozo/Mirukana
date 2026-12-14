@@ -48,7 +48,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
             libayatana-appindicator3-dev librsvg2-dev patchelf xvfb strace ffmpeg webkit2gtk-driver \
-            gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+            gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav libmpv-dev
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -64,6 +64,9 @@ jobs:
       - name: Tests (workspace)
         run: cargo test --workspace --features app-tauri/dev-keys
 
+      - name: libmpv opens its own native window and plays in it (Xvfb)
+        run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x800x24" cargo test -p immersion-mpv --test window -- --nocapture
+
       - name: Build keys guard (no default key)
         run: scripts/test_build_keys.sh
 
@@ -71,7 +74,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --features app-tauri/dev-keys -- -D warnings
 
       - name: Frontend rendering test
-        run: node --test frontend/tests/sources.test.mjs
+        run: node --test frontend/tests/sources.test.mjs frontend/tests/langs.test.mjs frontend/tests/translation.test.mjs frontend/tests/mpv.test.mjs frontend/tests/subtitles-online.test.mjs
 
       - name: Build the app and the test tools
         run: |
@@ -239,3 +242,58 @@ jobs:
         run: cargo test --workspace --features app-tauri/dev-keys
       - name: Build (no installer)
         run: cargo build -p app-tauri --features custom-protocol,dev-keys
+      # Installer with libmpv inside (LGPL build). Uses the production keys when the secrets exist, otherwise a development
+      # build (red banner, no updater artifacts) so that it can always be produced and tried by hand.
+      - name: libmpv — fetch it and run the tests against the real library
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ./scripts/fetch_libmpv_windows.ps1 -Out crates/app-tauri/libmpv
+          $env:PATH = "$((Resolve-Path crates/app-tauri/libmpv).Path);$env:PATH"
+          cargo test -p immersion-mpv -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw "immersion-mpv tests failed with the bundled libmpv" }
+      - name: Installer (MSI + NSIS) with libmpv inside
+        env:
+          S_LIC: ${{ secrets.IMMERSION_LICENSE_PUBLIC_KEY }}
+          S_UPD: ${{ secrets.IMMERSION_UPDATER_PUBLIC_KEY }}
+          S_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          S_PWD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $f = "crates/app-tauri/tauri.conf.json"
+          $c = Get-Content $f -Raw | ConvertFrom-Json   # Windows PowerShell 5.1 compatible
+          $res = [ordered]@{ "libmpv/libmpv-2.dll" = "libmpv-2.dll"; "libmpv/LIBMPV-NOTICE.txt" = "LIBMPV-NOTICE.txt" }
+          $c.bundle | Add-Member -NotePropertyName resources -NotePropertyValue $res -Force
+          $features = "custom-protocol,dev-keys"
+          if ($env:S_LIC -and $env:S_UPD -and $env:S_KEY) {
+            $env:IMMERSION_LICENSE_PUBLIC_KEY = $env:S_LIC; $env:IMMERSION_UPDATER_PUBLIC_KEY = $env:S_UPD
+            $env:TAURI_SIGNING_PRIVATE_KEY = $env:S_KEY; $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $env:S_PWD
+            $c.plugins.updater.pubkey = $env:S_UPD
+            $features = "custom-protocol"
+            Write-Host "Production keys from the repository secrets."
+          } else {
+            $c.bundle.createUpdaterArtifacts = $false
+            Write-Host "No secrets: DEVELOPMENT build (dev keys, red banner, no updater artifacts)."
+          }
+          [IO.File]::WriteAllText((Resolve-Path $f).Path, ($c | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))   # no BOM
+          if (-not (Get-Command cargo-tauri -ErrorAction SilentlyContinue)) { cargo install tauri-cli --version "^2" --locked }
+          Push-Location crates/app-tauri
+          cargo tauri build --bundles msi,nsis --features $features
+          $rc = $LASTEXITCODE
+          Pop-Location
+          if ($rc -ne 0) { throw "cargo tauri build failed ($rc)" }
+      - name: Installed layout — libmpv must sit with the application
+        run: |
+          $out = "installers"; New-Item -ItemType Directory -Force $out | Out-Null
+          Get-ChildItem -Recurse target/release/bundle -Include *.msi,*-setup.exe | Copy-Item -Destination $out -Force
+          $setup = Get-ChildItem $out -Filter "*-setup.exe" | Select-Object -First 1
+          $dir = Join-Path $env:RUNNER_TEMP "imm-test"; Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+          Start-Process -FilePath $setup.FullName -ArgumentList "/S", "/D=$dir" -Wait
+          $dll = Get-ChildItem -Recurse $dir -Filter "libmpv-2.dll" | Select-Object -First 1
+          if (-not $dll) { throw "libmpv-2.dll is not in the installed application" }
+          $exe = Get-ChildItem -Recurse $dir -Filter "app-tauri.exe" | Select-Object -First 1
+          Write-Host "exe dir: $($exe.DirectoryName)`ndll dir: $($dll.DirectoryName)"
+          Get-ChildItem $out | ForEach-Object { Write-Host "$($_.Name)  $($_.Length)  $((Get-FileHash $_.FullName).Hash)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: immersion-windows-installers-with-libmpv
+          path: installers/*

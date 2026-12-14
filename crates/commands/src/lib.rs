@@ -16,9 +16,12 @@ use immersion_core::addons::AddonManager;
 use immersion_core::anilist::{apply_filter, Catalog, Filter};
 use immersion_core::cloud::CloudSettings;
 use immersion_core::dict_install::{self, DictError};
-use immersion_core::dictionary::Dictionary;
+use immersion_core::dictionary::{self, Dictionary};
 use immersion_core::flashcards::{Flashcard, Flashcards};
 use immersion_core::goals::{Goal, GoalKind, Goals, Period};
+use immersion_core::idmap::{self, IdMap, Mapping};
+use immersion_core::subsources::{self, SubSources, TitleNames};
+use immersion_core::translate::{self, TranslateError, Translator};
 use immersion_core::library::Library;
 use immersion_core::profiles::{Profiles, DEFAULT_PROFILE_ID};
 use immersion_core::stats::Stats;
@@ -49,6 +52,13 @@ pub struct Config {
     pub license_public_key: [u8; 32],
     /// Development / tests: points the AniList catalogue to a mock.
     pub anilist_endpoint: Option<String>,
+    /// Where AniList ids are translated to the ids addons understand (metadata service, never a source).
+    pub id_map_endpoint: String,
+    /// Online subtitle providers (searched only when the user asks).
+    pub jimaku_endpoint: String,
+    pub ajatt_endpoint: String,
+    /// Machine translation service for one sentence (only ever called after the user's explicit opt-in).
+    pub translate_endpoint: String,
     /// Where the project publishes the dictionary asset.
     pub dict_manifest_url: String,
     /// True for builds made with the insecure development keys (the UI shows a banner).
@@ -64,6 +74,10 @@ impl Config {
         Self {
             license_public_key,
             anilist_endpoint: None,
+            id_map_endpoint: idmap::DEFAULT_ENDPOINT.to_string(),
+            translate_endpoint: translate::DEFAULT_ENDPOINT.to_string(),
+            jimaku_endpoint: subsources::JIMAKU_ENDPOINT.to_string(),
+            ajatt_endpoint: subsources::AJATT_ENDPOINT.to_string(),
             dict_manifest_url: dict_install::DEFAULT_MANIFEST_URL.to_string(),
             dev_keys: false,
             env: Arc::new(|_| None),
@@ -82,6 +96,9 @@ pub struct App {
     pub events: Arc<dyn EventSink>,
     pub addons: AddonManager,
     pub catalog: Catalog,
+    pub idmap: IdMap,
+    pub translator: Translator,
+    pub subsources: SubSources,
     pub library: Library,
     pub profiles: Profiles,
     pub flashcards: Flashcards,
@@ -122,6 +139,9 @@ impl App {
         Ok(App {
             addons: AddonManager::new(ctx.clone(), client),
             catalog,
+            idmap: IdMap::new(ctx.clone(), http.clone(), &config.id_map_endpoint),
+            translator: Translator::new(ctx.clone(), http.clone(), &config.translate_endpoint),
+            subsources: SubSources::new(ctx.clone(), http.clone(), &config.jimaku_endpoint, &config.ajatt_endpoint),
             library: Library::new(ctx.clone()),
             profiles: Profiles::new(ctx.clone()),
             flashcards: Flashcards::new(ctx.clone()),
@@ -183,7 +203,40 @@ impl App {
 
     /// The installed dictionary, if any (opened on demand: nothing is held in memory).
     pub async fn dictionary(&self) -> Result<Option<Dictionary>, String> {
-        Dictionary::open(self.dictionary_db.clone()).await.map_err(e)
+        let langs = self.dict_langs().await;
+        Ok(Dictionary::open(self.dictionary_db.clone()).await.map_err(e)?.map(|d| d.with_languages(&langs)))
+    }
+
+    /// Display languages of the dictionary for the active profile, in order of preference (default: English).
+    pub async fn dict_langs(&self) -> Vec<String> {
+        let stored = self.profiles.get_pref(self.active_profile().await, "dict_langs").await.ok().flatten();
+        stored
+            .map(|s| s.split(',').map(String::from).collect::<Vec<_>>())
+            .and_then(|l| dictionary::normalize_langs(&l).ok())
+            .unwrap_or_else(|| vec![dictionary::FALLBACK_LANG.to_string()])
+    }
+
+    async fn pref_or(&self, key: &str, default: &str) -> String {
+        self.profiles.get_pref(self.active_profile().await, key).await.ok().flatten().unwrap_or_else(|| default.to_string())
+    }
+
+    async fn jimaku_key(&self) -> Option<String> {
+        self.db.get_setting("jimaku_key").await.ok().flatten().filter(|k| !k.is_empty())
+    }
+
+    async fn machine_consented(&self) -> bool {
+        self.pref_or("machine_consent", "0").await == "1"
+    }
+
+    async fn translate_prefs(&self) -> Res {
+        self.ok(json!({
+            "overlay": self.pref_or("overlay", "0").await == "1",
+            "target": self.pref_or("translate_target", "fr").await,
+            "machine": self.machine_consented().await,
+            "auto": self.machine_consented().await && self.pref_or("machine_auto", "0").await == "1",
+            "provider": translate::PROVIDER_NAME,
+            "max_bytes": translate::MAX_TEXT_BYTES,
+        }))
     }
 
     fn ok<T: serde::Serialize>(&self, v: T) -> Res {
@@ -234,6 +287,9 @@ impl Args<'_> {
     fn opt_u32(&self, key: &str) -> Option<u32> {
         self.get(key).and_then(|v| v.as_u64()).map(|v| v as u32)
     }
+    fn opt_bool(&self, key: &str) -> Option<bool> {
+        self.get(key).and_then(|v| v.as_bool())
+    }
     fn bool(&self, key: &str) -> bool {
         self.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
     }
@@ -245,6 +301,18 @@ impl Args<'_> {
             None => Ok(None),
             Some(v) => serde_json::from_value(v.clone()).map(Some).map_err(|e| format!("invalid argument `{key}`: {e}")),
         }
+    }
+}
+
+/// What the user reads when a translation fails.
+pub fn friendly_translation(err: &TranslateError) -> String {
+    match err {
+        TranslateError::Empty => "Rien à traduire.".into(),
+        TranslateError::TooLong => "Cette phrase est trop longue pour le service de traduction (500 octets au maximum).".into(),
+        TranslateError::BadTarget(_) => "Langue de traduction non prise en charge.".into(),
+        TranslateError::QuotaExhausted => "Le quota gratuit du service de traduction est épuisé pour aujourd'hui. Utilisez une piste de sous-titres dans une 2ᵉ langue, ou réessayez demain.".into(),
+        TranslateError::Network(_) => "Le service de traduction est injoignable pour le moment.".into(),
+        TranslateError::Service(_) => "Le service de traduction a répondu de façon inexploitable.".into(),
     }
 }
 
@@ -293,6 +361,8 @@ impl App {
                 page.items = apply_filter(page.items, &Filter { genre: a.opt_str("genre"), jlpt: a.opt_str("jlpt"), year: a.opt_u32("year") });
                 self.ok(page)
             }
+            // one catalogue entry by AniList id (cached): the titles the subtitle search needs for a library file
+            "catalog_media" => self.ok(self.catalog.by_id(a.i64("id").ok().and_then(|n| u32::try_from(n).ok()).ok_or("id invalide")?).await.map_err(e)?),
             "catalog_trending" => self.ok(self.catalog.trending(a.opt_u32("page").unwrap_or(1)).await.map_err(e)?),
             "catalog_search" => {
                 let text = a.opt_str("text").unwrap_or_default();
@@ -303,11 +373,40 @@ impl App {
             "anime_streams" => {
                 let id = a.i64("anilistId")?;
                 let filter: StreamFilter = a.opt_de("filter")?.unwrap_or_default();
-                let agg = self.addons.streams("anime", &format!("anilist:{id}")).await.map_err(e)?;
+                let (ids, id_mapping) = self.anime_ids(id, a.opt_u32("episode")).await?;
+                let agg = self.addons.streams_multi("anime", &ids).await.map_err(e)?;
                 let out = apply(&self.gate(), agg.items.clone(), &filter);
-                self.ok(json!({ "outcome": out, "failures": agg.failures, "queried": agg.queried, "partial": agg.partial() }))
+                self.ok(json!({ "outcome": out, "failures": agg.failures, "queried": agg.queried, "partial": agg.partial(), "ids": ids, "id_mapping": id_mapping }))
             }
-            "anime_subtitles" => self.ok(self.addons.subtitles("anime", &format!("anilist:{}", a.i64("anilistId")?)).await.map_err(e)?),
+            "anime_subtitles" => {
+                let (ids, _) = self.anime_ids(a.i64("anilistId")?, a.opt_u32("episode")).await?;
+                self.ok(self.addons.subtitles_multi("anime", &ids).await.map_err(e)?)
+            }
+
+            // ---- online subtitle providers: searched only when the user presses the button. The Jimaku key is the user's own;
+            // it is stored locally, never returned, and only ever sent to jimaku.cc.
+            "subtitle_sources_search" => {
+                let titles: TitleNames = a.de("titles")?;
+                let id = u32::try_from(a.i64("anilistId")?).map_err(|_| "invalid anilistId".to_string())?;
+                let key = self.jimaku_key().await;
+                let r = self.subsources.search(id, &titles, a.opt_u32("episode"), key.as_deref()).await;
+                let items: Vec<Value> = r.files.iter().map(|f| json!({ "lang": "ja", "url": f.url, "addon_id": f.provider, "name": f.name, "entry": f.entry, "format": f.format, "size": f.size, "episode": f.episode })).collect();
+                self.ok(json!({ "items": items, "notes": r.notes }))
+            }
+            "jimaku_key_status" => self.ok(json!({ "has_key": self.jimaku_key().await.is_some() })),
+            "jimaku_key_set" => {
+                let key = a.str("key")?;
+                let key = key.trim();
+                if key.chars().any(|c| c.is_control() || c.is_whitespace()) || key.len() > 200 {
+                    return Err("this does not look like an API key".into());
+                }
+                if key.is_empty() {
+                    self.db.delete_setting("jimaku_key").await.map_err(e)?;
+                } else {
+                    self.db.put_setting("jimaku_key", key).await.map_err(e)?;
+                }
+                self.ok(json!({ "has_key": !key.is_empty() }))
+            }
 
             // ---- subtitles
             "subtitles_load" => {
@@ -320,9 +419,15 @@ impl App {
                     None => self.ok(pair_bilingual(&primary, &[])),
                 }
             }
+            // a subtitle file's decoded text (the shell hands it to the native player)
+            "subtitle_text" => self.ok(json!({ "text": self.fetch_text(&a.str("url")?).await? })),
             // any subtitle URL → WebVTT for a <track> (ASS keeps text and timing only: `lossy: true`)
             "subtitles_vtt" => self.ok(immersion_core::study::subtitles_to_vtt(&self.fetch_text(&a.str("url")?).await?)),
-            "subtitles_parse" => self.ok(pair_bilingual(&parse_subtitles(&a.str("text")?), &[])),
+            // the text of a file the user picked or that sits next to the video, optionally with a second-language file
+            "subtitles_parse" => {
+                let secondary = a.opt_str("secondaryText").map(|t| parse_subtitles(&t)).unwrap_or_default();
+                self.ok(pair_bilingual(&parse_subtitles(&a.str("text")?), &secondary))
+            }
 
             // ---- library (the directory walk is native: the shell lists files, this stores/lists them)
             "library_items" => self.ok(self.library.items(self.active_profile().await).await.map_err(e)?),
@@ -462,9 +567,72 @@ impl App {
                 let info = dict_install::import_jmdict(text.as_bytes(), &*self.dictionary_db, &a.opt_str("version").unwrap_or_else(|| "personnalisé".into()), "—").await.map_err(friendly)?;
                 self.ok(info)
             }
+            "dict_langs_get" => {
+                let installed = dict_install::installed(&*self.dictionary_db).await;
+                // an installation from before several languages were kept holds English only
+                let available = installed.map(|i| if i.languages.is_empty() { vec!["eng".to_string()] } else { i.languages }).unwrap_or_default();
+                self.ok(json!({ "selected": self.dict_langs().await, "available": available, "max": dictionary::MAX_LANGS }))
+            }
+            "dict_langs_set" => {
+                let langs: Vec<String> = a.de("langs")?;
+                let langs = dictionary::normalize_langs(&langs)?;
+                self.profiles.set_pref(self.active_profile().await, "dict_langs", &langs.join(",")).await.map_err(e)?;
+                self.ok(json!({ "selected": langs }))
+            }
+            // ---- translation overlay (a basic feature). Machine translation sends the sentence to a third party: it needs the
+            // user's explicit opt-in, recorded per profile, and is refused without it.
+            "translate_prefs_get" => self.translate_prefs().await,
+            "translate_prefs_set" => {
+                let profile = self.active_profile().await;
+                let flag = |b: bool| if b { "1" } else { "0" };
+                if let Some(v) = a.opt_bool("overlay") {
+                    self.profiles.set_pref(profile, "overlay", flag(v)).await.map_err(e)?;
+                }
+                if let Some(t) = a.opt_str("target") {
+                    let t = translate::normalize_target(&t).map_err(|x| friendly_translation(&x))?;
+                    self.profiles.set_pref(profile, "translate_target", &t).await.map_err(e)?;
+                }
+                if let Some(v) = a.opt_bool("machine") {
+                    self.profiles.set_pref(profile, "machine_consent", flag(v)).await.map_err(e)?;
+                    if !v {
+                        self.profiles.set_pref(profile, "machine_auto", "0").await.map_err(e)?;
+                    }
+                }
+                if let Some(v) = a.opt_bool("auto") {
+                    if v && !self.machine_consented().await {
+                        return Err("accept the translation service's conditions first".into());
+                    }
+                    self.profiles.set_pref(profile, "machine_auto", flag(v)).await.map_err(e)?;
+                }
+                self.translate_prefs().await
+            }
+            "translate_sentence" => {
+                if !self.machine_consented().await {
+                    return Err("machine translation is off: turn it on (and accept that the sentence is sent to the service) first".into());
+                }
+                let target = self.pref_or("translate_target", "fr").await;
+                let t = self.translator.translate(&a.str("text")?, &target).await.map_err(|x| friendly_translation(&x))?;
+                self.ok(t)
+            }
             "dictionary_lookup" => match self.dictionary().await? {
                 None => Ok(json!({ "installed": false, "entry": null })),
-                Some(d) => self.ok(json!({ "installed": true, "entry": d.lookup_at(&a.str("text")?, a.opt_u32("charIdx").unwrap_or(0) as usize).await.map_err(e)? })),
+                // an installation from an older version: its data has no pitch accent and one entry per word
+                Some(d) if !d.is_current() => Ok(json!({ "installed": true, "outdated": true, "entry": null, "entries": [] })),
+                Some(d) => {
+                    let text = a.str("text")?;
+                    let idx = a.opt_u32("charIdx").unwrap_or(0) as usize;
+                    // `start`/`end` pick one of the alternatives the previous answer offered
+                    let span = match (a.opt_u32("start"), a.opt_u32("end")) {
+                        (Some(s), Some(en)) if s < en => Some((s as usize, en as usize)),
+                        _ => None,
+                    };
+                    let l = d.lookup(&text, idx, span).await.map_err(e)?;
+                    let entry = match (&l.token, l.entries.first()) {
+                        (Some(t), Some(first)) => Some(dictionary::legacy(first, &t.surface)),
+                        _ => None,
+                    };
+                    self.ok(json!({ "installed": true, "outdated": false, "token": l.token, "entries": l.entries, "alternatives": l.alternatives, "entry": entry }))
+                }
             },
             "sentence_analysis" => {
                 // locked users get the lock before anything else, even without a dictionary
@@ -499,13 +667,32 @@ impl App {
                         "locked": !gate.is_enabled(Feature::CloudSync) }))
     }
 
+    /// The identifiers to ask addons about for an AniList title (see [`idmap`]) and how the mapping went:
+    /// `"ok"`, `"unknown"` (no counterpart) or `"unavailable: <why>"`. A failed mapping never fails the request.
+    async fn anime_ids(&self, anilist_id: i64, episode: Option<u32>) -> Result<(Vec<String>, String), String> {
+        let anilist_id = u32::try_from(anilist_id).map_err(|_| "invalid anilistId".to_string())?;
+        let (kitsu, status) = match self.idmap.kitsu_id(anilist_id).await {
+            Mapping::Kitsu(k) => (Some(k), "ok".to_string()),
+            Mapping::Unknown => (None, "unknown".to_string()),
+            Mapping::Unavailable(why) => (None, format!("unavailable: {why}")),
+        };
+        Ok((idmap::addon_ids(anilist_id, kitsu.as_deref(), episode), status))
+    }
+
     /// Downloads a subtitle file **from the URL an addon gave us**.
     async fn fetch_text(&self, url: &str) -> Result<String, String> {
         let u = url::Url::parse(url).map_err(e)?;
         if !matches!(u.scheme(), "http" | "https") {
             return Err("only http(s) subtitle URLs are allowed".into());
         }
-        let resp = self.http.get(u.as_str(), &HttpOptions::default().timeout(15_000).max_bytes(2 * 1024 * 1024)).await.map_err(e)?;
+        let mut opts = HttpOptions::default().timeout(15_000).max_bytes(2 * 1024 * 1024);
+        // the user's Jimaku key goes to Jimaku and nowhere else (its download links may need it)
+        if self.subsources.jimaku_host().is_some_and(|h| u.host_str() == Some(h.as_str())) {
+            if let Some(key) = self.jimaku_key().await {
+                opts = opts.header("Authorization", &key);
+            }
+        }
+        let resp = self.http.get(u.as_str(), &opts).await.map_err(e)?;
         if !resp.is_success() {
             return Err(format!("the subtitle server answered HTTP {}", resp.status));
         }

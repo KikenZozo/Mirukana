@@ -3,10 +3,14 @@
 //! * [`boot`] / [`AppState`]: opens the database file, loads the licence (an encrypted file), and builds the command layer
 //!   (`immersion-commands::App`) with the native platform implementations (SQLite, reqwest, system clock);
 //! * [`dictionary_files`]: conversion of a user-provided legacy SQLite dictionary file;
-//! * [`scan_videos`]: the directory walk of the local library.
+//! * [`scan_videos`]: the directory walk of the local library;
+//! * [`subtitles_local`]: subtitle files next to a local video; [`resync`]: shifting subtitles to the audio (ffmpeg, no network).
 
 pub mod dictionary_files;
+pub mod frames;
+pub mod resync;
 mod scan;
+pub mod subtitles_local;
 
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -100,6 +104,18 @@ pub async fn boot(data_dir: &Path, license_public_key: [u8; 32], now_unix_secs: 
     config.anilist_endpoint = std::env::var("IMMERSION_ANILIST_ENDPOINT").ok().filter(|u| !u.is_empty());
     if let Some(u) = std::env::var("IMMERSION_DICT_MANIFEST_URL").ok().filter(|u| !u.is_empty()) {
         config.dict_manifest_url = u;
+    }
+    if let Some(u) = std::env::var("IMMERSION_ID_MAP_ENDPOINT").ok().filter(|u| !u.is_empty()) {
+        config.id_map_endpoint = u;
+    }
+    if let Some(u) = std::env::var("IMMERSION_JIMAKU_ENDPOINT").ok().filter(|u| !u.is_empty()) {
+        config.jimaku_endpoint = u;
+    }
+    if let Some(u) = std::env::var("IMMERSION_AJATT_ENDPOINT").ok().filter(|u| !u.is_empty()) {
+        config.ajatt_endpoint = u;
+    }
+    if let Some(u) = std::env::var("IMMERSION_TRANSLATE_ENDPOINT").ok().filter(|u| !u.is_empty()) {
+        config.translate_endpoint = u;
     }
     boot_with(data_dir, config, Arc::new(ReqwestHttp::new()), Arc::new(OffsetClock::starting_at(now_unix_secs)), Arc::new(NoopEventSink)).await
 }

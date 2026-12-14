@@ -144,10 +144,9 @@ def play_flow(s):
     s.js("document.querySelector('.card').click()"); time.sleep(0.5)
     s.click("#watch"); s.wait("return document.querySelectorAll('.source').length >= 2", 20, "sources")
     s.shot("s3_sources")
-    check("3.0 hash-only source listed, disabled, explained",
-          s.js("const d=document.querySelector('.source.disabled'); return !!d && d.innerText.includes('Source P2P — non supportée dans cette version') && !!d.querySelector('button[disabled]')"))
-    check("3.0 disabled source has no play handler", s.js("return document.querySelectorAll('.source.disabled [data-play]').length === 0"))
-    s.click("[data-play]")
+    check("3.0 hash-only source listed and playable on the desktop (local engine)",
+          s.js("const d=document.querySelector('.source.engine'); return !!d && !!d.querySelector('button[data-play]:not([disabled])') && !document.querySelector('.source.disabled')"))
+    s.click(".source:not(.engine) [data-play]")
     s.wait("const v=document.getElementById('v'); return v && v.readyState >= 3", 30, "video ready")
     time.sleep(3)
     v = s.js("const v=document.getElementById('v'); return {t:v.currentTime,w:v.videoWidth,h:v.videoHeight,d:v.duration,paused:v.paused,err:v.error&&v.error.message,a:v.webkitAudioDecodedByteCount,vb:v.webkitVideoDecodedByteCount}")

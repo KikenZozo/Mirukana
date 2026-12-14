@@ -3,8 +3,9 @@
 //! Nothing is bundled and nothing is requested at launch: the user presses "Télécharger"
 //! (explicit action, C1). The dictionary is a *versioned asset hosted by the project* (a small
 //! `manifest.json` + the JMdict data converted by `scripts/build_dictionary_release.py` to the
-//! `jmdict-simplified` JSON layout), verified by SHA-256, converted once into the local index
-//! (documents in the `dict_terms` / `dict_meta` collections of the application storage, used by [`crate::dictionary`]), and works offline afterwards.
+//! `jmdict-simplified` JSON layout, with the pitch accent of each reading added), verified by SHA-256, converted once into the local
+//! index (documents in the `dict_entries` / `dict_terms` / `dict_meta` collections of the application storage, used by
+//! [`crate::dictionary`]), and works offline afterwards.
 //! Updates are *offered* when the user checks (button), never forced.
 
 use immersion_platform::{HttpClient, HttpOptions, PlatformError, StorageBackend};
@@ -12,8 +13,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-pub const ATTRIBUTION: &str =
-    "Données issues de JMdict, © Electronic Dictionary Research and Development Group, licence CC BY-SA 4.0 (https://www.edrdg.org/edrdg/licence.html).";
+use crate::dictionary::StoredEntry;
+
+pub const ATTRIBUTION: &str = "Données issues de JMdict, © Electronic Dictionary Research and Development Group, licence CC BY-SA 4.0 (https://www.edrdg.org/edrdg/licence.html). \
+Accents de hauteur : Kanjium (https://github.com/mifunetoshiro/kanjium), licence CC BY-SA 4.0, compilés d'après le dictionnaire d'accents NHK et d'autres sources.";
 
 /// Where the project publishes the dictionary asset (a GitHub Release of this repository).
 /// Override with `IMMERSION_DICT_MANIFEST_URL` (development / mirrors).
@@ -47,6 +50,9 @@ pub struct DictManifest {
     /// `"gzip"` when the asset is a gzip-compressed JSON (the SHA-256 is of the downloaded bytes).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compression: Option<String>,
+    /// The data carries the pitch accent of the readings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pitch: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +60,21 @@ pub struct InstalledDict {
     pub version: String,
     pub license: String,
     pub entries: usize,
+    /// Gloss languages present in the installed data (JMdict codes: `eng`, `fre`, `ger`…). Empty for a dictionary
+    /// installed before several languages were kept: it holds English only.
+    #[serde(default)]
+    pub languages: Vec<String>,
+    /// Layout of the stored data ([`crate::dictionary::FORMAT`]); an installation from before it was recorded is format 1
+    /// and has to be downloaded again.
+    #[serde(default = "one")]
+    pub format: u32,
+    /// The installed data has pitch accents.
+    #[serde(default)]
+    pub pitch: bool,
+}
+
+fn one() -> u32 {
+    1
 }
 
 /// True when `manifest` is a different (newer) version than the installed one.
@@ -64,7 +85,19 @@ pub async fn installed(db: &dyn StorageBackend) -> Option<InstalledDict> {
 }
 
 pub fn update_available(installed: &InstalledDict, manifest: &DictManifest) -> bool {
-    installed.version != manifest.version && manifest.version > installed.version
+    // an installation in an older layout is always offered the download again
+    installed.format < crate::dictionary::FORMAT
+        || (manifest.pitch && !installed.pitch)
+        || (installed.version != manifest.version && manifest.version > installed.version)
+        // same version, but the published data has languages this installation lacks (offered, never forced)
+        || manifest.languages.iter().any(|l| !installed.has_language(l))
+}
+
+impl InstalledDict {
+    /// An installation from before several languages were kept (`languages` empty) holds English only.
+    pub fn has_language(&self, lang: &str) -> bool {
+        if self.languages.is_empty() { lang == "eng" } else { self.languages.iter().any(|l| l == lang) }
+    }
 }
 
 fn check_url(u: &str) -> Result<(), DictError> {
@@ -120,35 +153,24 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// One parsed entry waiting to be written.
+/// One parsed entry waiting to be written: its document (compact JSON, parsed only when shown) and the terms that find it.
 struct Row {
-    headword: String,
-    reading: String,
-    common: bool,
-    pos: String,
-    senses: String,
-    terms: Vec<String>,
+    id: u64,
+    json: String,
+    terms: Vec<(String, u8)>,
+    langs: Vec<String>,
+    pitch: bool,
 }
 
 fn row_of(w: &serde_json::Value) -> Option<Row> {
-    let kanji: Vec<&str> = w["kanji"].as_array().into_iter().flatten().filter_map(|k| k["text"].as_str()).collect();
-    let kana: Vec<&str> = w["kana"].as_array().into_iter().flatten().filter_map(|k| k["text"].as_str()).collect();
-    let reading = *kana.first()?;
-    let headword = kanji.first().copied().unwrap_or(reading);
-    let common = w["kanji"].as_array().into_iter().chain(w["kana"].as_array()).flatten().any(|x| x["common"] == true);
-    let senses: Vec<serde_json::Value> = w["sense"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|s| {
-            let g: Vec<&str> = s["gloss"].as_array().into_iter().flatten().filter_map(|g| g["text"].as_str()).collect();
-            serde_json::json!({ "glosses": g })
-        })
-        .collect();
-    let pos = w["sense"][0]["partOfSpeech"].as_array().map(|p| p.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(",")).unwrap_or_default();
-    let mut terms: Vec<String> = kanji.iter().chain(kana.iter()).map(|t| t.to_string()).collect();
-    terms.dedup();
-    Some(Row { headword: headword.to_string(), reading: reading.to_string(), common, pos, senses: serde_json::Value::Array(senses).to_string(), terms })
+    let (id, e) = StoredEntry::from_word(w)?;
+    let mut langs: Vec<String> = Vec::new();
+    for l in e.languages() {
+        if !langs.iter().any(|x| x == l) {
+            langs.push(l.to_string());
+        }
+    }
+    Some(Row { id, terms: e.ranked_terms(), pitch: e.r.iter().any(|r| !r.p.is_empty()), json: serde_json::to_string(&e).ok()?, langs })
 }
 
 struct WordsVisitor<'a>(&'a mut Vec<Row>);
@@ -197,8 +219,12 @@ fn db(e: PlatformError) -> DictError {
     DictError::Io(e.to_string())
 }
 
-/// `jmdict-simplified` JSON (parsed as a stream) → the dictionary collections in `target`. The JSON is reduced to one
-/// document per term (the best entry for that term: common first, then primary form), which makes lookups a single `get`.
+/// Most entries kept for one term (a few kana forms have hundreds of homophones; nobody reads past the first dozen).
+const MAX_IDS_PER_TERM: usize = 30;
+
+/// `jmdict-simplified` JSON (parsed as a stream) → the dictionary collections in `target`: one document per entry and, for
+/// every written form and reading, the list of entries that have it, best first (common before rare, primary form before
+/// the others, then by id). Words without pitch accent or tags (a plain JMdict file) import fine; they just show none.
 pub async fn import_jmdict<R: std::io::Read>(reader: R, target: &dyn StorageBackend, version: &str, license: &str) -> Result<InstalledDict, DictError> {
     let mut rows: Vec<Row> = Vec::new();
     let mut saw_words = false;
@@ -207,28 +233,34 @@ pub async fn import_jmdict<R: std::io::Read>(reader: R, target: &dyn StorageBack
     if !saw_words {
         return Err(DictError::Data("no `words` array (not a jmdict-simplified file)".into()));
     }
-    // best entry per term
-    let mut best: std::collections::HashMap<&str, (u8, usize)> = std::collections::HashMap::new();
-    for (i, r) in rows.iter().enumerate() {
-        for t in &r.terms {
-            let score = u8::from(r.common) * 2 + u8::from(*t == r.headword);
-            let e = best.entry(t.as_str()).or_insert((score, i));
-            if score > e.0 {
-                *e = (score, i);
-            }
+    let mut by_term: std::collections::HashMap<String, Vec<(u8, u64)>> = std::collections::HashMap::new();
+    for r in &rows {
+        for (t, score) in &r.terms {
+            by_term.entry(t.clone()).or_default().push((*score, r.id));
         }
     }
-    let mut items: Vec<(String, serde_json::Value)> = Vec::with_capacity(best.len());
-    for (term, (_, i)) in best {
-        let r = &rows[i];
-        items.push((term.to_string(), serde_json::json!({ "e": r.headword, "r": r.reading, "c": r.common, "p": r.pos, "s": r.senses })));
-    }
-    items.sort_by(|a, b| a.0.cmp(&b.0));
-    let info = InstalledDict { version: version.to_string(), license: license.to_string(), entries: rows.len() };
+    let mut terms: Vec<(String, serde_json::Value)> = by_term
+        .into_iter()
+        .map(|(t, mut v)| {
+            v.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            v.dedup_by_key(|x| x.1);
+            v.truncate(MAX_IDS_PER_TERM);
+            let ids = v.iter().map(|x| x.1.to_string()).collect::<Vec<_>>().join(",");
+            (t, serde_json::Value::String(ids))
+        })
+        .collect();
+    terms.sort_by(|a, b| a.0.cmp(&b.0));
+    let languages: Vec<String> = rows.iter().flat_map(|r| r.langs.iter().cloned()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let pitch = rows.iter().any(|r| r.pitch);
+    let count = rows.len();
+    let entries: Vec<(String, serde_json::Value)> = rows.into_iter().map(|r| (r.id.to_string(), serde_json::Value::String(r.json))).collect();
+    let info = InstalledDict { version: version.to_string(), license: license.to_string(), entries: count, languages, format: crate::dictionary::FORMAT, pitch };
     // parsing succeeded: only now replace the previous dictionary
     target.delete_prefix("dict_meta", "").await.map_err(db)?;
     target.delete_prefix("dict_terms", "").await.map_err(db)?;
-    target.put_many("dict_terms", &items).await.map_err(db)?;
+    target.delete_prefix("dict_entries", "").await.map_err(db)?;
+    target.put_many("dict_entries", &entries).await.map_err(db)?;
+    target.put_many("dict_terms", &terms).await.map_err(db)?;
     target.put("dict_meta", "info", &serde_json::to_value(&info).unwrap_or_default()).await.map_err(db)?;
     Ok(info)
 }

@@ -10,10 +10,13 @@ members = [
     "crates/addon-sdk",
     "crates/core",
     "crates/licensing",
+  "crates/immersion-torrent",
+  "crates/immersion-mpv",
+  "addons/nyaa",
 ]
 
 [workspace.package]
-version = "0.4.0-1"
+version = "0.4.0-2"
 edition = "2021"
 license = "MIT"
 rust-version = "1.80"

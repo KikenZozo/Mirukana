@@ -12,7 +12,7 @@ Ouvrir `http://localhost:8080/` (OPFS exige un contexte sécurisé : `localhost`
 ## Les quatre écrans
 1. **Découvrir** — bouton « Charger les tendances » ou recherche : grille d'affiches AniList. Un clic ouvre la fiche, puis « Regarder ».
    ![Découvrir](web/discover.png)
-2. **Sources** — les sources proposées par vos addons ; les sources `infoHash` (torrent) sont grisées avec la raison, comme sur le desktop.
+2. **Sources** — les sources proposées par vos addons ; les sources qui n'ont pas d'adresse directe (seulement un `infoHash`) sont grisées avec la raison : elles ne se lisent que dans l'application de bureau.
    ![Sources](web/sources.png)
 3. **Lecteur** — `<video>` du navigateur ; sous-titres en WebVTT (l'ASS est converti avec perte : texte et minutage seulement).
    ![Lecteur](web/player.png)

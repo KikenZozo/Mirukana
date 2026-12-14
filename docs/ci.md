@@ -3,7 +3,7 @@
 ## Ce qui tourne
 `.github/workflows/immersion-e2e.yml` (sur chaque PR touchant `immersion/`) :
 1. `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` ;
-2. `node --test frontend/tests/sources.test.mjs` (rendu des sources, dont les `infoHash` grisées) ;
+2. `node --test frontend/tests/sources.test.mjs` (rendu des sources, dont les `infoHash` grisées sur le web et actives sur le desktop) ;
 3. build du binaire Tauri (`--features custom-protocol`) ;
 4. **E2E Linux** : `scripts/run_e2e_ci.sh` sous `xvfb`.
 
@@ -17,7 +17,7 @@ premier lancement sans requête (bibliothèque vide, aucun addon, Découvrir att
 sous-titres bilingues → clic dictionnaire, mot sauvegardé, analyse grammaticale verrouillée sans licence → licence
 Supporter (`licensectl`) → fonctions avancées débloquées → licence mensuelle expirée → verrouillées, base intacte.
 AniList et le serveur de dictionnaire sont des **mocks locaux** (`scripts/mock_services.py`, variables
-`IMMERSION_ANILIST_ENDPOINT` et `IMMERSION_DICT_MANIFEST_URL`) : le test n'a besoin d'aucun réseau externe.
+`IMMERSION_ANILIST_ENDPOINT`, `IMMERSION_ID_MAP_ENDPOINT` et `IMMERSION_DICT_MANIFEST_URL`) : le test n'a besoin d'aucun réseau externe.
 L'audit C1 : `strace -e connect` — tout `connect` vers une adresse non loopback fait échouer le job.
 
 ## Rendre le check « required » (action manuelle, GitHub → Settings → Branches)

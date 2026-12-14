@@ -7,7 +7,8 @@ rustup target add wasm32-unknown-unknown
 
 # Linux : bibliothèques Tauri (WebKitGTK) + outils de test
 sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
-  xvfb strace ffmpeg webkit2gtk-driver gstreamer1.0-plugins-good gstreamer1.0-libav
+  xvfb strace ffmpeg webkit2gtk-driver gstreamer1.0-plugins-good gstreamer1.0-libav \
+  libmpv-dev    # lecteur mpv ; sans lui, les tests immersion-mpv se déclarent SKIPPED
 cargo install tauri-driver --locked          # E2E
 cargo install tauri-cli --version "^2" --locked   # cargo tauri (icônes, bundles, clés de mise à jour)
 cargo install wasm-pack --locked                  # liaisons WebAssembly (itération 6)
@@ -23,7 +24,9 @@ cargo build -p app-tauri --features custom-protocol,dev-keys
 scripts/check_wasm_purity.sh                                   # core reste portable
 cargo check -p immersion-core --target wasm32-unknown-unknown  # sans feature native
 cargo build -p immersion-core --target wasm32-unknown-unknown --release   # test de fumée : produit immersion_core.wasm (sans bindings)
-node --test frontend/tests/sources.test.mjs
+node --test frontend/tests/*.test.mjs                          # rendu de l'interface (sources, dictionnaire, accents, sous-titres, décalage…)
+node frontend/tests/e2e/player-local.mjs                       # fichier local : sous-titres voisins, décalage, resynchronisation (Playwright + ffmpeg)
+cargo test -p immersion-native --lib resync                    # resynchronisation (le test sur un vrai conteneur s'ignore sans ffmpeg)
 scripts/test_build_keys.sh                                     # le build échoue sans clés
 scripts/run_e2e_ci.sh                                          # E2E (xvfb + tauri-driver)
 ```

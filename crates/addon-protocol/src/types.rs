@@ -50,10 +50,17 @@ pub struct Stream {
     pub info_hash: Option<String>,
     #[serde(default, rename = "fileIdx", skip_serializing_if = "Option::is_none")]
     pub file_idx: Option<u32>,
+    /// Where to find peers for an `infoHash` source (Stremio protocol): `tracker:<announce url>` and `dht:<infohash>` entries.
+    /// Untrusted text; the player validates it before using it (`immersion_torrent::trackers_from_sources`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
     /// Optional hints an addon may give so that clients can filter and sort (protocol v1 extension).
     /// Size of the file in bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
+    /// Number of peers sharing a hash source (protocol v1 extension). When absent the player reads it from the title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seeders: Option<u32>,
     /// Publication date, Unix seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub published: Option<i64>,
@@ -67,9 +74,13 @@ pub struct Stream {
 
 impl Stream {
     /// Key used to de-duplicate: `infoHash` + `fileIdx` for hash sources, the URL otherwise.
+    ///
+    /// An absent `fileIdx` means "the largest file" for the player, which is **not** the same source as `fileIdx: 0`
+    /// (in a pack the largest file is rarely the first one), so the two get different keys.
     pub fn dedup_key(&self) -> Option<String> {
         if let Some(h) = &self.info_hash {
-            return Some(format!("hash:{}:{}", h.to_lowercase(), self.file_idx.unwrap_or(0)));
+            let file = self.file_idx.map_or_else(|| "largest".to_string(), |i| i.to_string());
+            return Some(format!("hash:{}:{file}", h.to_lowercase()));
         }
         self.url.as_ref().map(|u| format!("url:{u}"))
     }

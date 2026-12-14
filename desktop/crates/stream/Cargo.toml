@@ -1,0 +1,15 @@
+[package]
+name = "mirukana-stream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls", "http-api", "tracing-subscriber-utils"] }
+librqbit-dualstack-sockets = "0.7"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }

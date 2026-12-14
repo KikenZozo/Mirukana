@@ -46,6 +46,7 @@ withCors = await listen(addonRoutes('com.example.cors-addon', () => `http://127.
 main = await listen((req, res) => {
   const url = req.url.split('?')[0];
   const send = (c, b, type = 'text/plain') => { res.writeHead(c, { 'content-type': type }); res.end(b); };
+  if (url === '/mappings') return send(200, JSON.stringify({ data: [] }), 'application/json'); // id mapping service: no counterpart
   if (url === '/token/public') return send(200, pub);
   if (url === '/token/lifetime') return send(200, issue('supporter_lifetime', null));
   if (url === '/token/expired') return send(200, issue('supporter_monthly', now - 10 * 86400));

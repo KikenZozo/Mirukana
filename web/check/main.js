@@ -31,7 +31,7 @@ async function main() {
   const pub = full ? await probe.text() : 'zDCUZMSBjaTfFmEwVtiSMmdnEoPwl2XlVCUCn0flNZU=';
   if (!full) document.getElementById('status').textContent = 'Serveur de test absent : seules les vérifications autonomes sont exécutées.';
   const events = [];
-  await init_core({ licensePublicKey: pub.trim(), storage, onEvent: (n, p) => events.push([n, p]), devKeys: true });
+  await init_core({ licensePublicKey: pub.trim(), storage, onEvent: (n, p) => events.push([n, p]), devKeys: true, idMapEndpoint: location.origin });
 
   if (phase === 'first') {
     const st = await j('app_status');

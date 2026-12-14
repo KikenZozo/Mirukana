@@ -35,7 +35,7 @@ La **cible < 1,5 Mio est atteinte** et imposée en CI (le job échoue au-delà d
 
 ## 6. Dictionnaire JMdict
 9,4 Mo en gzip, ≈ 100 Mo décompressé ; converti à l'installation en un document par terme (≈ 219 000). **Premier chargement long** (téléchargement + décompression + analyse + écriture : plusieurs secondes à dizaines de secondes selon l'appareil).
-**Itération 7 (T1)** : le dictionnaire est **immuable** et vit dans son **propre répertoire OPFS** (`immersion-dictionary/`, collections `dict_terms`/`dict_meta`), distinct des données modifiables (`immersion/`). Il est écrit **une seule fois** à l'installation ; ajouter des flashcards ou modifier des statistiques ne réécrit plus ≈ 80 Mo. Test (Chromium, CI Chromium et Firefox) : installation de 219 330 entrées, 10 flashcards ajoutées, **taille et date de modification du fichier du dictionnaire inchangées**.
+**Itération 7 (T1)** : le dictionnaire est **immuable** et vit dans son **propre répertoire OPFS** (`immersion-dictionary/`, collections `dict_entries`/`dict_terms`/`dict_meta`), distinct des données modifiables (`immersion/`). Il est écrit **une seule fois** à l'installation ; ajouter des flashcards ou modifier des statistiques ne réécrit plus ≈ 80 Mo. Test (Chromium, CI Chromium et Firefox) : installation de 219 330 entrées, 10 flashcards ajoutées, **taille et date de modification du fichier du dictionnaire inchangées**.
 Reste à faire : installation en arrière-plan (Worker, l'UI se fige quelques secondes pendant l'installation), mise en cache de l'asset téléchargé, `navigator.storage.persist()` pour éviter l'éviction. L'installation reste **gratuite** et déclenchée **par l'utilisateur** (C1, C3).
 
 ## 7. Autres

@@ -1,0 +1,17 @@
+[package]
+name = "immersion-mpv"
+description = "libmpv player, loaded at run time: plays any container/codec with full ASS rendering, reports playback state and subtitle text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# libmpv is opened with dlopen at run time, NOT linked: the application builds and starts without it
+# (the interface then falls back to the browser's own player). Only the stable client API (`mpv/client.h`, v2) is used.
+libloading = "0.8"
+thiserror = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

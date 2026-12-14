@@ -2,7 +2,8 @@
 """Local stand-ins for the two third-party services, for the end-to-end test (127.0.0.1:7002):
   POST /            -> AniList GraphQL (one title)
   GET  /dict/manifest.json, /dict/jmdict.json -> the project's dictionary asset (tiny jmdict-simplified file)
-Used with IMMERSION_ANILIST_ENDPOINT and IMMERSION_DICT_MANIFEST_URL. Nothing here ships with the app."""
+  GET  /mappings?... -> the AniList->Kitsu id mapping service (no counterpart)
+Used with IMMERSION_ANILIST_ENDPOINT, IMMERSION_DICT_MANIFEST_URL and IMMERSION_ID_MAP_ENDPOINT. Nothing here ships with the app."""
 import hashlib, json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -33,6 +34,8 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/dict/manifest.json":
             self._send(json.dumps({"version": "2027-01-01", "url": f"http://127.0.0.1:{PORT}/dict/jmdict.json", "sha256": SHA,
                                    "size_bytes": len(DICT), "license": "CC BY-SA 4.0", "languages": ["eng"]}).encode())
+        elif self.path.startswith("/mappings"):
+            self._send(json.dumps({"data": []}).encode())  # id mapping service: no counterpart for this title
         elif self.path == "/dict/jmdict.json":
             self._send(DICT)
         else:

@@ -17,7 +17,7 @@ pub mod manifest;
 pub mod types;
 
 #[cfg(feature = "client")]
-pub use aggregate::{Aggregate, AddonFailure, FailureKind, InstalledAddon, aggregate_catalog, aggregate_streams, aggregate_subtitles};
+pub use aggregate::{Aggregate, AddonFailure, FailureKind, InstalledAddon, aggregate_catalog, aggregate_streams, aggregate_streams_multi, aggregate_subtitles, aggregate_subtitles_multi};
 #[cfg(feature = "client")]
 pub use client::{AddonClient, ClientConfig, ClientError, normalize_base_url};
 #[cfg(feature = "client")]

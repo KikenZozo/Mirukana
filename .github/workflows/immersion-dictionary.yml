@@ -10,6 +10,14 @@ on:
       version:
         description: "Dictionary version label (default: the JMdict date)"
         required: false
+      languages:
+        description: "Gloss languages: `all` (every JMdict language, default) or `eng` (English only, smaller)"
+        required: false
+        default: "all"
+      publish:
+        description: "Publish the release `dictionary` that users download from. Leave off to only build the asset and attach it to the run."
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -19,31 +27,54 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Download the official jmdict-simplified release (English glosses)
+      - name: Test the builder
+        run: python3 scripts/test_build_dictionary_release.py
+      - name: Download the official jmdict-simplified release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          L="${{ github.event.inputs.languages }}"; [ -n "$L" ] || L=all
           mkdir -p src && cd src
-          gh release download --repo scriptin/jmdict-simplified --pattern 'jmdict-eng-*.json.zip' --pattern 'jmdict-eng-*.json.tgz' || true
+          gh release download --repo scriptin/jmdict-simplified --pattern "jmdict-$L-[0-9]*.json.zip" --pattern "jmdict-$L-[0-9]*.json.tgz" || true
           ls -la
-          for z in jmdict-eng-*.zip; do [ -f "$z" ] && unzip -o "$z"; done
-          for t in jmdict-eng-*.tgz; do [ -f "$t" ] && tar xzf "$t"; done
+          for z in jmdict-$L-*.zip; do [ -f "$z" ] && unzip -o "$z"; done
+          for t in jmdict-$L-*.tgz; do [ -f "$t" ] && tar xzf "$t"; done
           ls -la
+          ls jmdict-$L-*.json >/dev/null  # fail here, loudly, if the release has no such file
+      - name: Download the pitch accents (Kanjium, CC BY-SA 4.0)
+        run: |
+          curl -fsSL --retry 4 -o src/accents.txt https://raw.githubusercontent.com/mifunetoshiro/kanjium/master/data/source_files/raw/accents.txt
+          wc -l src/accents.txt
+          sha256sum src/accents.txt
+          head -3 src/accents.txt
       - name: Build the asset
         run: |
-          F=$(ls src/jmdict-eng-*.json | head -1)
+          L="${{ github.event.inputs.languages }}"; [ -n "$L" ] || L=all
+          F=$(ls src/jmdict-$L-*.json | head -1)
           V="${{ github.event.inputs.version }}"
           [ -n "$V" ] || V=$(python3 -c "import json,sys; print(json.load(open('$F'))['dictDate'])")
-          python3 scripts/build_dictionary_release.py "$F" "$V" "https://github.com/${{ github.repository }}/releases/download/dictionary" out
+          python3 scripts/build_dictionary_release.py "$F" "$V" "https://github.com/${{ github.repository }}/releases/download/dictionary" out src/accents.txt
+          ls -la out
+          grep -q '"pitch": true' out/manifest.json
+      - name: Check that the application reads the asset (import, real sentences, pitch)
+        run: |
+          DICT_ASSET="$PWD/out/jmdict.json.gz" EXPECT_PITCH=1 cargo test --release -p immersion-native --test dictionary_engine -- --ignored --nocapture the_real_dictionary
+      - name: Keep the asset with the run (so it can be inspected before anything is published)
+        uses: actions/upload-artifact@v4
+        with:
+          name: dictionary-asset
+          path: out/
       - name: Publish the release "dictionary"
+        if: ${{ github.event.inputs.publish == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release delete dictionary --yes --cleanup-tag || true
           gh release create dictionary out/jmdict.json.gz out/manifest.json out/ATTRIBUTION.txt \
-            --title "Dictionnaire japonais (JMdict)" \
-            --notes "Asset téléchargé par l'application sur clic de l'utilisateur. Données issues de JMdict, © Electronic Dictionary Research and Development Group, licence CC BY-SA 4.0 (https://www.edrdg.org/edrdg/licence.html), converties avec jmdict-simplified. Ce fichier dérivé est sous CC BY-SA 4.0. Le SHA-256 de jmdict.json.gz est dans manifest.json."
+            --title "Dictionnaire japonais (JMdict + accents de hauteur)" \
+            --notes "Asset téléchargé par l'application sur clic de l'utilisateur. Données issues de JMdict, © Electronic Dictionary Research and Development Group, licence CC BY-SA 4.0 (https://www.edrdg.org/edrdg/licence.html), converties avec jmdict-simplified. Accents de hauteur : Kanjium (https://github.com/mifunetoshiro/kanjium), CC BY-SA 4.0. Ce fichier dérivé est sous CC BY-SA 4.0. Le SHA-256 de jmdict.json.gz est dans manifest.json."
       - name: Verify (re-download and check the SHA-256)
+        if: ${{ github.event.inputs.publish == 'true' }}
         run: |
           # downloadable only if the repository is public; a private repository answers 404 here
           curl -fsSL "https://github.com/${{ github.repository }}/releases/download/dictionary/manifest.json" -o m.json \

@@ -1,0 +1,6 @@
+target/
+data/
+*.sqlite3
+libmpv/
+libmpv-2.dll
+dist/

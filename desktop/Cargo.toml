@@ -1,0 +1,48 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/jp-core",
+    "crates/sub-engine",
+    "crates/stream",
+    "crates/mpv-render",
+    "crates/sub-probe",
+    "crates/app",
+]
+
+[workspace.package]
+version = "4.2.1"
+edition = "2024"
+license = "MIT"
+authors = ["KikenZozo"]
+description = "Torrent-streaming Japanese immersion anime player with interactive Furigana, multi-language dictionary, and 1-click Anki mining."
+repository = "https://github.com/KikenZozo/Mirukana"
+
+[workspace.dependencies]
+anyhow = "1.0"
+thiserror = "2.0"
+log = "0.4"
+env_logger = "0.11"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+egui = "0.38.0"
+eframe = { version = "0.38.0", default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "system_fonts",
+    "accesskit",
+    "clipboard",
+    "links",
+    "persistence",
+] }
+egui_glow = "0.38.0"
+glow = "0.17.0"
+libloading = "0.8"
+rfd = "0.18.0"
+lindera = { version = "7.3.0", default-features = false, features = ["analysis", "embed-ipadic"] }
+rusqlite = { version = "0.35", features = ["bundled"] }
+encoding_rs = "0.8"
+alass-core = "2.0.0"
+dirs = "7.0"
+ureq = { version = "3.0", features = ["json"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }

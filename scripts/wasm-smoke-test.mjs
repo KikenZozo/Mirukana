@@ -38,6 +38,7 @@ const server = http.createServer((req, res) => {
   hits.push(req.url);
   const send = (code, body, type = 'application/json') => { res.writeHead(code, { 'content-type': type, 'access-control-allow-origin': '*' }); res.end(body); };
   const base = `http://127.0.0.1:${server.address().port}`;
+  if (req.url.startsWith('/mappings')) return send(200, JSON.stringify({ data: [] })); // id mapping service: no counterpart
   if (req.url === '/addon/manifest.json') return send(200, JSON.stringify({ id: 'com.example.web-smoke', version: '1.0.0', name: 'Web smoke addon', types: ['anime'], resources: ['stream', 'subtitles'] }));
   if (req.url.startsWith('/addon/stream/')) return send(200, JSON.stringify({ streams: [{ name: '480p test', title: 'local test file', url: `${base}/media/test.mp4` }, { name: '1080p hash', infoHash: '0000000000000000000000000000000000000000' }] }));
   if (req.url.startsWith('/addon/subtitles/')) return send(200, JSON.stringify({ subtitles: [{ id: 'ja', lang: 'ja', url: `${base}/subs/ja.srt` }, { id: 'en', lang: 'en', url: `${base}/subs/en.srt` }] }));
@@ -80,7 +81,7 @@ const events = [];
 const before = hits.length;
 await lib.invoke('app_status', '{}').catch(() => {});
 check('invoke before init_core is a clear error', String(await fails('app_status')).includes('init_core'));
-const config = { licensePublicKey: pub, storage: adapter, onEvent: (n, p) => events.push([n, p]), dictManifestUrl: `${base}/dict/manifest.json`, devKeys: true };
+const config = { licensePublicKey: pub, storage: adapter, onEvent: (n, p) => events.push([n, p]), dictManifestUrl: `${base}/dict/manifest.json`, idMapEndpoint: base, devKeys: true };
 check('a bad public key is refused', (await lib.init_core({ licensePublicKey: 'abc' }).then(() => null, (e) => String(e))) !== null);
 await lib.init_core(config);
 let st = await j('app_status');

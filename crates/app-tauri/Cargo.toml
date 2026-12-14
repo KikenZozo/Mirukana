@@ -17,6 +17,8 @@ tauri-plugin-updater = "2"
 immersion-core.workspace = true
 immersion-native.workspace = true
 immersion-commands.workspace = true
+immersion-torrent = { path = "../immersion-torrent" }
+immersion-mpv = { path = "../immersion-mpv" }
 immersion-platform = { workspace = true, features = ["native"] }
 addon-protocol = { workspace = true, features = ["client"] }
 licensing = { workspace = true, features = ["native"] }
